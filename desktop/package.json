@@ -8,8 +8,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win --publish never",
-    "release": "electron-builder --win --publish always"
+    "build": "electron-builder --win --publish never"
   },
   "dependencies": { "electron-updater": "^6.8.11" },
   "devDependencies": { "electron": "^45.8.2", "electron-builder": "^26.18.0" },

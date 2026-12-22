@@ -53,6 +53,11 @@ jobs:
           if ($app.HasExited -or -not (Test-Path $settings)) { Write-Output "::error::The app did not start"; exit 1 }
           Stop-Process -Id $app.Id -Force
           Write-Output "The app started and saved its settings."
-      - name: Build and publish
-        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
-        run: npm run release
+      # Publishes the same files that just passed the check above.
+      - name: Publish
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}', VERSION: '${{ inputs.version }}' }
+        run: |
+          git tag "v$VERSION"
+          git push origin "refs/tags/v$VERSION"
+          gh release create "v$VERSION" --verify-tag --latest --title "Node Connect $VERSION" --generate-notes \
+            dist/Node-Connect-Setup.exe dist/Node-Connect-Setup.exe.blockmap dist/latest.yml
