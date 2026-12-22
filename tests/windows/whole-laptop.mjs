@@ -91,11 +91,12 @@ test('every program goes through the relay', async () => {
 });
 
 test('website lookups go through the relay too', async () => {
-  const before = proxy.seen.filter((u) => u === '1.1.1.1:443').length;
   const answer = await run('nslookup.exe', ['www.wikipedia.org', '8.8.8.8']);
   assert.match(answer.out, /Name:/, answer.err);
   await curl('-o', 'NUL', 'https://www.mozilla.org');
-  assert.ok(proxy.seen.filter((u) => u === '1.1.1.1:443').length >= Math.max(1, before));
+  // The proxy gets the name and looks it up itself.
+  assert.ok(proxy.seen.includes('www.mozilla.org:443'), proxy.seen.slice(-5).join());
+  assert.ok(await forwarder.ping() > 0);
 });
 
 test('nothing gets out around it', async () => {
@@ -150,6 +151,7 @@ test('turning it off gives the normal internet back', async () => {
   laptop.turnOff();
   await until('normal internet', async () => (await python(TCP(physical))).ok);
   assert.equal((await python(TCP())).out, physical);
+  assert.doesNotMatch((await run('nslookup.exe', ['www.wikipedia.org'])).out, /198\.1[89]\./);
   const before = proxy.seen.length;
   assert.ok((await curl('https://www.cloudflare.com/cdn-cgi/trace')).ok);
   assert.equal(proxy.seen.length, before);

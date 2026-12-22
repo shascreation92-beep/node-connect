@@ -22,6 +22,7 @@ let port = 0;
 let quitting = false;
 let update = '';
 let meter = null;
+let forwarder = null;
 
 const vault = {
   lock: (text) => {
@@ -118,6 +119,7 @@ const actions = {
   laptop: (on) => controller.useLaptop(on === true),
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
+  failures: () => forwarder.failures(),
   openAtLogin: (on) => app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] }),
   installUpdate: () => {
     if (update !== 'ready') return;
@@ -140,7 +142,7 @@ function watchForUpdates() {
 
 async function start() {
   const store = createStore(path.join(app.getPath('userData'), 'settings.json'), vault);
-  const forwarder = new Forwarder();
+  forwarder = new Forwarder();
   port = await forwarder.listen(store.get('port'));
   if (port !== store.get('port')) store.set({ port });
 

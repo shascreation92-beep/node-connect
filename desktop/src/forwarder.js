@@ -19,9 +19,11 @@ class Forwarder {
   #down = 0;
   #totalUp = 0;
   #totalDown = 0;
+  #failed = new Map();
 
-  constructor({ onProxyError = () => {} } = {}) {
+  constructor({ onProxyError = () => {}, pingTarget = { host: 'one.one.one.one', port: 80 } } = {}) {
     this.onProxyError = onProxyError;
+    this.pingTarget = pingTarget;
   }
 
   // The relay stays on this port even when disconnected, and refuses everything.
@@ -81,18 +83,49 @@ class Forwarder {
     this.#totalDown += down;
   }
 
-  // How long the proxy takes to answer, in milliseconds. Uses no server requests.
-  ping() {
+  // How long a website takes to answer through the proxy, in milliseconds. Opening a connection is
+  // not enough to measure: with Whole laptop on, Windows itself answers that part.
+  async ping() {
     const proxy = this.#proxy;
-    if (!proxy) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      const started = performance.now();
-      const socket = net.connect({ host: proxy.host, port: proxy.port });
-      const done = (ms) => { socket.destroy(); resolve(ms); };
-      socket.setTimeout(5000, () => done(null));
-      socket.once('connect', () => done(Math.max(1, Math.round(performance.now() - started))));
-      socket.once('error', () => done(null));
-    });
+    if (!proxy) return null;
+    const { host, port } = this.pingTarget;
+    try {
+      const socket = await openTunnel(proxy, host, port);
+      this.#track(socket);
+      return await new Promise((resolve) => {
+        const done = (ms) => { resolve(ms); socket.destroy(); };
+        const started = performance.now();
+        socket.setTimeout(5000, () => done(null));
+        socket.once('data', () => done(Math.max(1, Math.round(performance.now() - started))));
+        socket.once('close', () => done(null));
+        socket.resume(); // handshakes leave the socket paused
+        socket.write(`HEAD / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  // The newest sites that would not open, with the reason. Kept on this laptop only, until it closes.
+  failures() {
+    return [...this.#failed].map(([site, reason]) => ({ site, reason })).reverse();
+  }
+
+  #noteFailure(site, error) {
+    this.#failed.delete(site);
+    this.#failed.set(site, error.message);
+    if (this.#failed.size > 8) this.#failed.delete(this.#failed.keys().next().value);
+  }
+
+  // One more try when the proxy drops a new connection. A clear refusal is final.
+  async #reach(proxy, host, port) {
+    const started = performance.now();
+    try {
+      return await openTunnel(proxy, host, port);
+    } catch (error) {
+      if (error.code !== 'unreachable' || this.#proxy !== proxy || performance.now() - started > 5000) throw error;
+      return openTunnel(proxy, host, port);
+    }
   }
 
   // Asks our own server which address websites see, going through the proxy.
@@ -176,7 +209,8 @@ class Forwarder {
       return;
     }
     try {
-      const upstream = await openTunnel(proxy, target.host, target.port);
+      const upstream = await this.#reach(proxy, target.host, target.port);
+      this.#failed.delete(target.host);
       if (this.#proxy !== proxy || client.destroyed) {
         upstream.destroy();
         client.destroy();
@@ -192,7 +226,10 @@ class Forwarder {
       client.on('close', () => upstream.destroy());
       upstream.on('close', () => client.destroy());
     } catch (error) {
-      if (this.#proxy === proxy) this.onProxyError(error);
+      if (this.#proxy === proxy) {
+        this.#noteFailure(target.host, error);
+        this.onProxyError(error);
+      }
       if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
     }
   }

@@ -24,7 +24,7 @@ import (
 
 // Raise this when an update to the service has to reach laptops. People then approve it once more.
 // Keep it equal to ENGINE in desktop/src/laptop.js.
-const engineVersion = 1
+const engineVersion = 2
 
 const serviceName = "NodeConnectEngine"
 

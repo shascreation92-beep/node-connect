@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');
 
-const ENGINE = 1; // keep equal to engineVersion in engine/main.go
+const ENGINE = 2; // keep equal to engineVersion in engine/main.go
 const PIPE = '\\\\.\\pipe\\node-connect-engine';
 const TIMES = { connect: 5000, start: 45_000, retry: 2000 };
 
