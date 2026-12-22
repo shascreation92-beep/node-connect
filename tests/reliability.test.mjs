@@ -223,3 +223,21 @@ test('removing the gateway sends laptops back to the proxy directly', async () =
   await until('ali connects directly', () => ali.controller.activeProxy?.protocol === 'http' && ali.controller.view.phase === 'connected');
   assert.equal(await browse(ali.port), 200);
 });
+
+test('sites that fail are listed with the reason, and response time is a real answer', async () => {
+  const proxy = await httpProxy(LOGIN);
+  const relay = new Forwarder({ pingTarget: { host: '127.0.0.1', port: Number(new URL(siteUrl).port) } });
+  const port = await relay.listen();
+  assert.equal(await relay.ping(), null);
+  relay.use({ protocol: 'http', host: '127.0.0.1', port: proxy.port, ...LOGIN });
+  assert.ok(await relay.ping() > 0);
+  const refusing = http.createServer().on('connect', (req, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
+  relay.use({ protocol: 'http', host: '127.0.0.1', port: await listen(refusing), ...LOGIN });
+  await new Promise((resolve) => {
+    http.request({ host: '127.0.0.1', port, method: 'CONNECT', path: 'blocked.example:443' }).on('connect', (res, socket) => { assert.equal(res.statusCode, 502); socket.destroy(); resolve(); }).end();
+  });
+  assert.deepEqual(relay.failures(), [{ site: 'blocked.example', reason: 'The proxy refused this site (403).' }]);
+  await relay.close();
+  await proxy.stop();
+  refusing.close();
+});

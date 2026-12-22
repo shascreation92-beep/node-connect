@@ -88,6 +88,11 @@ dialog::backdrop { background: rgb(15 14 23 / .5); }
 dialog h2 { font: 700 26px "Space Grotesk"; letter-spacing: -.035em; margin-bottom: 12px; }
 dialog dl { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 dialog dl > div { min-height: 46px; }
+#failures { margin-bottom: 10px; font-size: 13px; user-select: text; }
+#failures h3 { font-size: 14px; }
+#failures ul { list-style: none; padding: 0; }
+#failures li { padding-top: 5px; color: var(--muted); overflow-wrap: anywhere; }
+#failures b { color: var(--ink); }
 input[role=switch] { appearance: none; display: block; width: 44px; height: 26px; border-radius: 13px; background: #8c87a5; position: relative; cursor: pointer; transition: background .2s; }
 input[role=switch]::after { content: ""; position: absolute; inset: 3px auto auto 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: translate .2s cubic-bezier(.3, 1.4, .6, 1); }
 input[role=switch]:checked { background: var(--accent); }

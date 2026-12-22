@@ -55,6 +55,7 @@ Normally only the work browser uses the UK IP. To send every browser and app on 
 - **Calls:** proxies carry no call traffic, so WhatsApp, Zoom and similar calls may be poor or fail. Everything that is not normal web traffic is blocked instead of sent from the real address.
 - **If the UK connection is lost,** the whole laptop is paused until it is back or the person chooses **Use my normal internet**.
 - **If the app is closed or crashes,** the laptop returns to its normal internet.
+- **If a website does not open,** open **Settings** in the app. It lists the sites that failed and why. A proxy seller can block some sites, and some sites block proxy addresses. Another IP is the fix for both.
 - **Printers and shared folders** on the same network keep working.
 - **Known gap:** if the background service itself crashes, the normal internet can come back for a few seconds until Windows restarts it.
 

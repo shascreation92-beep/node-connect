@@ -258,7 +258,12 @@ let confirming = false;
 $('settings-open').onclick = () => {
   confirming = false;
   $('sign-out').textContent = 'Remove this laptop';
+  $('failures').hidden = true;
   $('settings').showModal();
+  window.app.do('failures').then(({ result = [] }) => {
+    $('failures').hidden = !result.length;
+    $('failures').querySelector('ul').replaceChildren(...result.slice(0, 5).map((f) => el('li', {}, el('b', {}, f.site), ` ${f.reason}`)));
+  });
 };
 $('settings-close').onclick = () => $('settings').close();
 $('open-at-login').onchange = (event) => act('openAtLogin', event.target.checked);

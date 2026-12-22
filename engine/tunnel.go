@@ -176,8 +176,14 @@ func singBoxSettings(p plan, program string) map[string]any {
 				// Port 443, because many proxies refuse port 53.
 				{"type": "https", "tag": "through-tunnel", "server": "1.1.1.1", "detour": "work-ip"},
 				{"type": "local", "tag": "normal"},
+				// Programs get a stand-in address, and the proxy gets the website's name, just like
+				// from the work browser. Some proxies turn down plain addresses.
+				{"type": "fakeip", "tag": "by-name", "inet4_range": "198.18.0.0/15"},
 			},
-			"rules":    []object{{"domain": append([]string{"localhost"}, p.Direct...), "action": "route", "server": "normal"}},
+			"rules": []object{
+				{"domain": append([]string{"localhost"}, p.Direct...), "action": "route", "server": "normal"},
+				{"query_type": []string{"A", "AAAA"}, "action": "route", "server": "by-name"},
+			},
 			"final":    "through-tunnel",
 			"strategy": "ipv4_only",
 		},
