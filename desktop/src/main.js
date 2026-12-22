@@ -55,7 +55,7 @@ const titleBar = () => ({
 function createWindow() {
   window = new BrowserWindow({
     width: 420,
-    height: Math.min(650, screen.getPrimaryDisplay().workAreaSize.height),
+    height: Math.min(690, screen.getPrimaryDisplay().workAreaSize.height),
     resizable: false,
     maximizable: false,
     fullscreenable: false,
