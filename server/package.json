@@ -1,0 +1,12 @@
+{
+  "name": "node-connect-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev"
+  },
+  "devDependencies": { "wrangler": "^4.176.2" }
+}

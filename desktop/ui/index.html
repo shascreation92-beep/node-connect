@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'">
+  <meta name="color-scheme" content="light dark">
+  <title>Node Connect</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <section class="field">
+    <canvas id="edge" aria-hidden="true"></canvas>
+    <header>
+      <span>Node Connect</span>
+      <button id="settings-open" type="button">Settings</button>
+    </header>
+    <div id="top" aria-live="polite"></div>
+  </section>
+  <main id="sheet"></main>
+  <button id="update" type="button" hidden>New version ready. Restart to update</button>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <dl>
+      <div><dt><label for="open-at-login">Open when Windows starts</label></dt><dd><input type="checkbox" role="switch" id="open-at-login"></dd></div>
+      <div><dt>Signed in as</dt><dd id="account"></dd></div>
+      <div><dt>Version</dt><dd id="version"></dd></div>
+    </dl>
+    <button id="sign-out" class="text danger" type="button">Remove this laptop</button>
+    <div class="actions"><button id="settings-close" class="main" type="button">Done</button></div>
+  </dialog>
+  <script src="edge.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

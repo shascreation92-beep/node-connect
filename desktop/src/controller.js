@@ -1,0 +1,264 @@
+// Decides what the app is doing. It has no windows or buttons, so it can be tested on its own.
+const { EventEmitter } = require('node:events');
+
+const MINUTE = 60_000;
+const DEFAULT_TIMES = {
+  checkIn: MINUTE, // how fast "Off" in the admin panel reaches this laptop
+  waiting: 20_000, // while waiting for approval
+  waitingSlow: MINUTE,
+  waitingFastFor: 10 * MINUTE,
+  verify: 10 * MINUTE,
+  offlineGrace: 10 * MINUTE, // a longer server outage disconnects, so approval cannot be dodged
+  retry: 10_000, // doubles after each failure, up to the normal check-in time
+  errorCheckGap: 30_000,
+};
+
+class Controller extends EventEmitter {
+  #timer = null;
+  #busy = null;
+  #again = false;
+  #closed = false;
+  #proxy = null;
+  #rev = '';
+  #verifiedAt = 0;
+  #lastAnswer = 0;
+  #waitingSince = 0;
+  #failures = 0;
+  #errorCheckAt = 0;
+
+  constructor({ api, forwarder, store, deviceName, version, times = {}, now = Date.now }) {
+    super();
+    Object.assign(this, { api, forwarder, store, deviceName, version, now, times: { ...DEFAULT_TIMES, ...times } });
+    this.wanted = store.get('wanted') === true;
+    this.view = {
+      phase: store.get('token') ? 'starting' : 'welcome',
+      email: store.get('email') || '', code: store.get('code') || '',
+      name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
+    };
+    forwarder.onProxyError = (error) => {
+      // One site failing is normal. A rejected sign-in or dead proxy affects every site.
+      const recent = this.now() - this.#errorCheckAt < this.times.errorCheckGap;
+      if (this.view.phase === 'connected' && error.code !== 'refused' && !recent) {
+        this.#errorCheckAt = this.now();
+        this.#verifiedAt = 0;
+        this.#soon();
+      }
+    };
+  }
+
+  start() {
+    if (this.store.get('token')) this.#soon();
+  }
+
+  close() {
+    this.#closed = true;
+    clearTimeout(this.#timer);
+    this.forwarder.stop();
+  }
+
+  // Shown before connecting, so people can see what changes. It is never stored.
+  async #findOwnIp() {
+    const ownIp = await this.api.ownIp().catch(() => '');
+    if (!this.#closed && ownIp !== this.view.ownIp) this.#set({ ownIp });
+  }
+
+  #set(patch) {
+    Object.assign(this.view, patch);
+    this.emit('change', this.view);
+  }
+
+  async register(email) {
+    const reply = await this.api.register({ email, deviceName: this.deviceName, version: this.version });
+    this.store.set({ token: reply.token, email: email.trim().toLowerCase(), code: reply.code, wanted: false });
+    this.wanted = false;
+    this.#waitingSince = this.now();
+    this.#set({ phase: 'waiting', email: this.store.get('email'), code: reply.code, offline: false });
+    this.#schedule(this.times.waiting);
+  }
+
+  connect() {
+    this.wanted = true;
+    this.store.set({ wanted: true });
+    this.#verifiedAt = 0;
+    this.#failures = 0;
+    this.#set({ phase: 'connecting', problem: '', warning: '' });
+    return this.#soon();
+  }
+
+  disconnect() {
+    this.wanted = false;
+    this.store.set({ wanted: false });
+    this.#stopTraffic();
+    this.#set({ phase: 'ready', problem: '', warning: '' });
+    return this.#soon();
+  }
+
+  async signOut() {
+    const token = this.store.get('token');
+    this.#forget();
+    if (token) await this.api.forget(token).catch(() => {});
+  }
+
+  #forget() {
+    clearTimeout(this.#timer);
+    this.wanted = false;
+    this.#stopTraffic();
+    this.#proxy = null;
+    this.#rev = '';
+    this.store.set({ token: '', code: '', wanted: false });
+    this.#set({ phase: 'welcome', name: '', label: '', code: '', problem: '', warning: '', offline: false });
+  }
+
+  #stopTraffic() {
+    this.forwarder.stop();
+    this.#verifiedAt = 0;
+    Object.assign(this.view, { ip: '', connectedAt: 0 });
+  }
+
+  #retryDelay() {
+    return Math.min(this.times.retry * 2 ** this.#failures++, this.times.checkIn);
+  }
+
+  #schedule(delay) {
+    clearTimeout(this.#timer);
+    if (this.#closed) return;
+    this.#timer = setTimeout(() => this.#soon(), delay);
+    if (this.view.phase === 'problem') this.#set({ nextTryAt: this.now() + delay });
+  }
+
+  // Runs one check at a time. A request made during a check runs straight after it.
+  #soon() {
+    if (this.#busy) {
+      this.#again = true;
+      return this.#busy;
+    }
+    clearTimeout(this.#timer);
+    this.#busy = (async () => {
+      let delay;
+      do {
+        this.#again = false;
+        delay = await this.#check();
+      } while (this.#again && !this.#closed);
+      return delay;
+    })().then((delay) => {
+      this.#busy = null;
+      if (this.store.get('token')) this.#schedule(delay);
+    });
+    return this.#busy;
+  }
+
+  async #check() {
+    const token = this.store.get('token');
+    if (!token || this.#closed) return this.times.checkIn;
+    const usage = this.forwarder.usage();
+    let reply;
+    try {
+      reply = await this.api.checkIn(token, {
+        connected: this.view.phase === 'connected',
+        version: this.version,
+        rev: this.#rev,
+        exitIp: this.view.ip,
+        exitCountry: this.view.exitCountry || '',
+        problem: this.view.problem || this.view.warning,
+        ...usage,
+      });
+    } catch (error) {
+      if (this.store.get('token') !== token) return this.times.checkIn;
+      if (error.status === 401) {
+        this.#forget();
+        this.#set({ problem: 'removed' });
+        return this.times.checkIn;
+      }
+      return this.#serverSilent();
+    }
+    if (this.store.get('token') !== token || this.#closed) return this.times.checkIn;
+
+    this.forwarder.clearUsage(usage);
+    this.#lastAnswer = this.now();
+    if (this.view.offline) this.#failures = 0;
+    this.view.offline = false;
+    if (reply.name) this.view.name = reply.name;
+    return this.#apply(reply);
+  }
+
+  #serverSilent() {
+    const connected = this.view.phase === 'connected';
+    if (connected && this.now() - this.#lastAnswer < this.times.offlineGrace) {
+      this.#set({ offline: true });
+      return this.#retryDelay();
+    }
+    if (connected || this.view.phase === 'connecting') this.#stopTraffic();
+    if (this.view.phase === 'waiting') this.#set({ offline: true });
+    else this.#set({ phase: 'problem', problem: 'server', offline: true });
+    return this.#retryDelay();
+  }
+
+  async #apply(reply) {
+    if (reply.status !== 'on') {
+      const phase = { pending: 'waiting', rejected: 'declined', off: 'off', no_ip: 'no_ip' }[reply.status] || 'off';
+      this.#stopTraffic();
+      this.#proxy = null;
+      this.#rev = '';
+      if (phase === 'waiting') this.#waitingSince ||= this.now();
+      this.#set({ phase, code: reply.code || this.view.code, problem: '', warning: '' });
+      const fast = phase === 'waiting' && this.now() - this.#waitingSince < this.times.waitingFastFor;
+      return fast ? this.times.waiting : this.times.waitingSlow;
+    }
+
+    const wasWaiting = this.view.phase === 'waiting';
+    Object.assign(this.view, { label: reply.label, country: reply.country });
+    if (reply.proxy) {
+      this.#proxy = reply.proxy;
+      this.#rev = reply.rev;
+      this.#verifiedAt = 0;
+    }
+    if (wasWaiting) this.emit('approved');
+
+    if (!this.wanted) {
+      if (!this.view.ownIp) this.#findOwnIp();
+      this.#set({ phase: 'ready', problem: '', warning: '' });
+      return this.times.checkIn;
+    }
+    if (this.#verifiedAt && this.now() - this.#verifiedAt < this.times.verify) {
+      this.#set({});
+      return this.times.checkIn;
+    }
+    return this.#verify();
+  }
+
+  // "Connected" is only shown after a real page has loaded through the proxy.
+  async #verify() {
+    const proxy = this.#proxy;
+    const switching = this.view.phase !== 'connected' || !this.view.ip;
+    if (switching) this.#set({ phase: 'connecting' });
+    try {
+      const seen = await this.forwarder.lookThrough(this.api.ipUrl, proxy);
+      if (!this.wanted || this.#proxy !== proxy || this.#closed) return this.times.checkIn;
+      if (switching || this.activeProxy !== proxy) this.forwarder.use(proxy);
+      this.activeProxy = proxy;
+      this.#failures = 0;
+      const firstTime = this.view.phase !== 'connected';
+      this.#verifiedAt = this.now();
+      this.#set({
+        phase: 'connected',
+        ip: seen.ip,
+        exitCountry: seen.country,
+        connectedAt: this.view.connectedAt || this.now(),
+        problem: '',
+        warning: seen.country && seen.country !== this.view.country ? 'country' : '',
+      });
+      if (firstTime) this.#again = true; // tell the admin panel straight away
+      return this.times.checkIn;
+    } catch (error) {
+      if (!this.wanted || this.#closed) return this.times.checkIn;
+      const news = this.view.problem !== error.code;
+      this.#stopTraffic();
+      this.activeProxy = null;
+      this.#set({ phase: 'problem', problem: error.code || 'unreachable' });
+      if (news) this.#again = true;
+      return this.#retryDelay();
+    }
+  }
+}
+
+module.exports = { Controller };

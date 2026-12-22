@@ -1,0 +1,31 @@
+{
+  "name": "node-connect",
+  "productName": "Node Connect",
+  "version": "1.0.0",
+  "description": "Gives each team member a safe work browser with a UK IP",
+  "author": "Vrankly",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": { "electron-updater": "^6.8.11" },
+  "devDependencies": { "electron": "^45.8.2", "electron-builder": "^26.18.0" },
+  "build": {
+    "appId": "live.worknode.nodeconnect",
+    "productName": "Node Connect",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**", "ui/**", "app.config.json", "build/icon.png"],
+    "electronLanguages": ["en-US"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": true,
+      "artifactName": "Node-Connect-Setup.${ext}"
+    },
+    "publish": { "provider": "github", "releaseType": "release" }
+  }
+}

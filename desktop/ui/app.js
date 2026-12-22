@@ -1,0 +1,255 @@
+const $ = (id) => document.getElementById(id);
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let state = null;
+let shown = '';
+let speedTest = '';
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false && c !== ''));
+  return node;
+}
+
+const PLACES = {
+  GB: ['Europe/London', 'London'], US: ['America/New_York', 'New York'], CA: ['America/Toronto', 'Toronto'],
+  AU: ['Australia/Sydney', 'Sydney'], DE: ['Europe/Berlin', 'Berlin'], FR: ['Europe/Paris', 'Paris'],
+  NL: ['Europe/Amsterdam', 'Amsterdam'], IE: ['Europe/Dublin', 'Dublin'], AE: ['Asia/Dubai', 'Dubai'],
+};
+const place = () => PLACES[state.country] || PLACES.GB;
+const countryName = (code) => ({ GB: 'the UK', US: 'the US', NL: 'the Netherlands', AE: 'the UAE' }[code]
+  || new Intl.DisplayNames(['en'], { type: 'region' }).of(code || 'GB'));
+const localTime = () => new Intl.DateTimeFormat('en-US', { timeZone: place()[0], hour: 'numeric', minute: '2-digit' }).format(new Date());
+
+// ---- Numbers ----
+const megabits = (n) => (n < 0.05 ? '0' : n < 10 ? n.toFixed(1) : String(Math.round(n)));
+function size(bytes) {
+  if (bytes < 1e6) return `${Math.round(bytes / 1e3)} KB`;
+  return bytes < 1e9 ? `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
+}
+function duration(seconds) {
+  if (seconds < 60) return `${seconds} sec`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+}
+function quality(ping) {
+  if (ping === null) return ['Measuring', ''];
+  if (ping < 220) return [`${ping} ms, good`, 'good'];
+  return ping < 450 ? [`${ping} ms, fair`, 'fair'] : [`${ping} ms, slow`, 'bad'];
+}
+
+// ---- Address ----
+// Two lines, like 51.148. and 100.24. The newer, longer kind is split the same way.
+function addressLines(ip) {
+  if (!ip.includes(':')) {
+    const parts = ip.split('.');
+    return [`${parts[0]}.${parts[1]}.`, `${parts[2]}.${parts[3]}`];
+  }
+  const [start, end] = ip.split('::').map((part) => part.split(':').filter(Boolean));
+  const groups = end ? [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end] : start;
+  return [`${groups.slice(0, 4).join(':')}:`, groups.slice(4).join(':')];
+}
+
+let lastLines = [];
+function figures(lines, label, kind) {
+  const rolling = !still.matches && lastLines.length > 0 && String(lastLines) !== String(lines);
+  const node = el('div', { className: `address ${kind}`, role: 'img', 'aria-label': label }, lines.map((line, row) =>
+    el('span', { className: 'line' }, [...line].map((char, i) => {
+      const before = lastLines[row]?.[i] || '';
+      if (!rolling || before === char) return char;
+      const roll = el('span', { className: 'roll' }, char, before && el('span', { className: 'was' }, before));
+      // Each digit turns over like a counter, left to right.
+      roll.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 520, delay: 120 + (row * 6 + i) * 32, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'backwards' });
+      return roll;
+    }))));
+  lastLines = lines;
+  return node;
+}
+const address = (ip) => figures(addressLines(ip), ip, ip.includes(':') ? 'long' : '');
+
+// ---- Building blocks ----
+const say = (text) => el('h1', { className: 'say' }, text);
+const title = (text) => { lastLines = []; return el('h1', { className: 'title' }, text); };
+const note = (...parts) => el('p', {}, parts);
+const facts = (...rows) => el('dl', { className: 'facts' }, rows.filter(Boolean).map(([name, value, props]) => el('div', {}, el('dt', {}, name), el('dd', props || {}, value))));
+const actions = (...buttons) => el('div', { className: 'actions' }, buttons);
+
+async function act(action, value) {
+  const reply = await window.app.do(action, value);
+  if (reply.state) render(reply.state);
+  return reply;
+}
+
+const button = (label, className, action) => el('button', {
+  className, type: 'button',
+  async onclick(event) {
+    const { error } = await act(action);
+    if (!error) return;
+    $('sheet').querySelector('.error')?.remove();
+    event.target.closest('.actions').before(el('p', { className: 'error', role: 'alert' }, error));
+  },
+}, label);
+
+function emailForm(s) {
+  const input = el('input', { id: 'email', type: 'email', value: s.email, placeholder: 'ali@company.com', autocomplete: 'email', spellcheck: false });
+  const submit = el('button', { className: 'main', type: 'submit' }, 'Ask for access');
+  const error = el('p', { className: 'error', role: 'alert', hidden: true });
+  return el('form', {
+    noValidate: true,
+    async onsubmit(event) {
+      event.preventDefault();
+      const value = input.value.trim();
+      const fail = (message) => {
+        error.textContent = message;
+        error.hidden = false;
+        input.setAttribute('aria-invalid', 'true');
+        input.focus();
+      };
+      if (!/^\S+@\S+\.\S+$/.test(value)) return fail('Enter your full email, like ali@company.com.');
+      submit.disabled = true;
+      submit.textContent = 'Asking';
+      Edge.show('pulse', 'field');
+      const { error: message } = await act('register', value);
+      submit.disabled = false;
+      submit.textContent = 'Ask for access';
+      if (message) {
+        Edge.show('flat', 'field');
+        fail(message);
+      }
+    },
+  }, el('label', { htmlFor: 'email' }, 'Work email'), input, error, actions(submit));
+}
+
+function speedTestButton() {
+  return el('button', {
+    id: 'speed-test', className: 'text', type: 'button', disabled: speedTest === 'running',
+    async onclick() {
+      speedTest = 'running';
+      drawSpeedTest();
+      const { result, error } = await act('testSpeed');
+      speedTest = error ? 'Failed. Try again' : `${megabits(result)} Mbps. Test again`;
+      drawSpeedTest();
+    },
+  }, speedTest === 'running' ? 'Testing' : speedTest || 'Test now');
+}
+const drawSpeedTest = () => $('speed-test')?.replaceWith(speedTestButton());
+
+const PROBLEMS = {
+  auth: ['Your UK address needs fixing', 'Its sign-in stopped working. Your admin can see this and has to update it.', 'Sign-in rejected'],
+  refused: ['Your UK address is not working', 'It is refusing connections. Your admin can see the problem.', 'Refusing'],
+  unreachable: ['Lost the UK connection', 'You can leave this open. It reconnects by itself.', 'Not answering'],
+  server: ['Can’t reach the server', 'Check your internet. This carries on by itself once you are back online.', 'Not checked'],
+};
+
+// Each screen: [edge mode, colour, what goes in the coloured area, what goes below it].
+const screens = {
+  starting: () => ['pulse', 'field', [title('Checking your access')], []],
+  welcome: (s) => ['flat', 'field', [title('Get your UK work address')], [
+    note(s.problem === 'removed' ? 'Your admin removed this laptop. Ask again if you still need access.' : 'Your admin approves this laptop. There is no password.'), emailForm(s)]],
+  waiting: (s) => ['pulse', 'field', [say('Give your admin this code'), figures([s.code], `Code ${s.code.split('').join(' ')}`, 'code')], [
+    facts(['Request', 'Sent', { className: 'good' }], ['Admin approval', s.offline ? 'You are offline' : 'Waiting', { className: s.offline ? 'bad' : 'fair' }], ['UK address', 'Comes after approval'], ['Email', s.email]),
+    actions(button('Use a different email', 'other', 'signOut'))]],
+  declined: (s) => ['flat', 'trouble', [title('Your request was declined')], [note('Speak to your admin. If they agree, ask again.'), facts(['Email', s.email]), actions(button('Ask again', 'main', 'signOut'))]],
+  off: (s) => ['flat', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
+  no_ip: (s) => ['pulse', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
+  ready: (s) => ['flat', 'field', s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [title('Not connected')], [
+    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], [`Time in ${place()[1]}`, localTime(), { id: 'time' }]),
+    actions(button('Connect', 'main', 'connect'))]],
+  connecting: (s) => ['pulse', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
+    facts(['Your UK address', s.label || 'Checking'], ['Server', 'Working', { className: 'good' }], ['Connection', 'Checking', { className: 'fair' }]),
+    actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
+  connected: (s) => ['traffic', 'live', [say(`Work sites see ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
+    el('dl', { className: 'speeds' },
+      el('div', {}, el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
+      el('div', {}, el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
+    facts(
+      ['Response time', 'Measuring', { id: 'ping' }],
+      s.warning === 'country' ? ['Location', `Some sites may see ${countryName(s.exitCountry)}`, { className: 'fair' }] : null,
+      s.offline ? ['Server', 'Not answering, retrying', { className: 'fair' }] : null,
+      ['Connected', '0 sec', { id: 'session' }],
+      [`Time in ${place()[1]}`, localTime(), { id: 'time' }],
+      ['Top speed', speedTestButton()]),
+    actions(button('Open work browser', 'main', 'browser'), button('Disconnect', 'other', 'disconnect'))]],
+  problem: (s) => {
+    const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
+    return ['pulse', 'trouble', [title(heading)], [note(text), facts(
+      ['Server', s.problem === 'server' ? 'Not answering' : 'Working', { className: s.problem === 'server' ? 'bad' : 'good' }],
+      ['UK address', status, { className: s.problem === 'server' ? '' : 'bad' }],
+      ['Work browser', 'Paused, your address is hidden'], ['Next try', 'Now', { id: 'next-try' }]),
+    actions(button('Stop trying', 'other', 'disconnect'))]];
+  },
+  unconfigured: () => ['flat', 'field', [title('This copy is not set up')], [note('Ask your admin for the latest download link.')]],
+};
+
+function render(next) {
+  state = next;
+  document.body.classList.toggle('live', next.phase === 'connected');
+  $('update').hidden = next.update !== 'ready';
+  $('open-at-login').checked = next.openAtLogin;
+  $('version').textContent = next.version;
+  const signedIn = !['welcome', 'unconfigured'].includes(next.phase);
+  $('account').textContent = signedIn ? next.email : 'Not signed in';
+  $('sign-out').hidden = !signedIn;
+
+  const phase = next.configured ? next.phase : 'unconfigured';
+  // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline]);
+  if (key === shown) return;
+  const hadFocus = $('sheet').contains(document.activeElement);
+  shown = key;
+  if (phase !== 'connected') speedTest = '';
+  const [mode, colour, top, sheet] = screens[phase](next);
+  Edge.show(mode, colour);
+  $('top').replaceChildren(...top);
+  $('sheet').replaceChildren(...sheet);
+  if (phase === 'welcome') $('email').focus();
+  else if (hadFocus) $('sheet').querySelector('.actions button:not(:disabled)')?.focus();
+  tick();
+}
+
+function tick() {
+  if (!state) return;
+  if ($('time')) $('time').textContent = localTime();
+  if ($('next-try')) {
+    const seconds = Math.ceil((state.nextTryAt - Date.now()) / 1000);
+    $('next-try').textContent = seconds > 0 ? `in ${seconds} sec` : 'Now';
+  }
+}
+
+window.app.onStats((stats) => {
+  if (!$('down')) return;
+  Edge.sample(stats.down + stats.up);
+  $('down').textContent = megabits(stats.down);
+  $('up').textContent = megabits(stats.up);
+  const [text, className] = quality(stats.ping);
+  Object.assign($('ping'), { textContent: text, className });
+  $('session').textContent = `${duration(stats.seconds)}, ${size(stats.used)} used`;
+});
+
+let confirming = false;
+$('settings-open').onclick = () => {
+  confirming = false;
+  $('sign-out').textContent = 'Remove this laptop';
+  $('settings').showModal();
+};
+$('settings-close').onclick = () => $('settings').close();
+$('open-at-login').onchange = (event) => act('openAtLogin', event.target.checked);
+$('update').onclick = () => act('installUpdate');
+$('sign-out').onclick = async () => {
+  if (!confirming) {
+    confirming = true;
+    $('sign-out').textContent = 'Press again to remove. You will need approval to return';
+    return;
+  }
+  $('settings').close();
+  await act('signOut');
+};
+
+Edge.wake();
+setInterval(tick, 1000);
+window.app.onState(render);
+act('state');

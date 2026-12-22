@@ -1,0 +1,47 @@
+name: Release the Windows app
+run-name: Release ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version number, higher than the last one (like 1.0.1)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: server
+      - run: node --test tests/flow.test.mjs
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run: { working-directory: desktop, shell: bash }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Check the version and server address
+        env: { VERSION: '${{ inputs.version }}' }
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use a version like 1.0.1"; exit 1; }
+          node -e "if (!/^https:\/\//.test(require('./app.config.json').apiUrl)) { console.log('::error::Run npm run setup in the server folder, then push desktop/app.config.json'); process.exit(1) }"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm ci
+      - name: Build and publish
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: npm run release
