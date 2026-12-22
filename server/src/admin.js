@@ -1,5 +1,8 @@
 import { createSession, encrypt, sameSecret, sha256, validSession } from './crypto.js';
+import { alertInfo } from './alerts.js';
+import { gatewayInfo } from './gateway.js';
 import { HttpError, body, json, text, throttle, whole } from './http.js';
+import { getSettings, logEntry as log, setSetting } from './settings.js';
 
 const SESSION_SECONDS = 12 * 3600;
 const COOKIE = 'vc_admin';
@@ -26,9 +29,6 @@ export async function requireAdmin(request, env) {
   if (!(await validSession(env, match?.[1]))) throw new HttpError(401, 'Sign in again.', 'signed_out');
 }
 
-const log = (env, message) =>
-  env.DB.prepare('INSERT INTO activity (at, text) VALUES (?, ?)').bind(Date.now(), message);
-
 async function find(env, table, id, label) {
   const row = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first();
   if (!row) throw new HttpError(404, `That ${label} no longer exists.`);
@@ -44,13 +44,18 @@ async function seatsLeft(env, proxy, exceptUser = '') {
 async function proxyWithSeat(env, id, exceptUser) {
   if (!id) return null;
   const proxy = await find(env, 'proxies', id, 'IP');
+  if (proxy.is_backup) throw new HttpError(409, `${proxy.label} is kept as a backup. Choose another IP, or stop using it as a backup.`);
   if (await seatsLeft(env, proxy, exceptUser) < 1) {
     throw new HttpError(409, `${proxy.label} is full (${proxy.max_users} people). Choose another IP or raise its limit.`);
   }
   return proxy;
 }
 
-export async function state(env) {
+export async function state(request, env) {
+  // Health checks and alerts need to know this server's own address.
+  const { origin } = new URL(request.url);
+  if ((await getSettings(env, 'public_url')).public_url !== origin) await setSetting(env, 'public_url', origin).run();
+
   const [users, devices, proxies] = await env.DB.batch([
     env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
     env.DB.prepare(
@@ -61,11 +66,16 @@ export async function state(env) {
     ),
     env.DB.prepare(
       `SELECT id, label, protocol, host, port, username, password_enc != '' AS hasPassword, country,
-              max_users AS maxUsers, enabled, expires_on AS expiresOn, created_at AS createdAt
+              max_users AS maxUsers, enabled, is_backup AS isBackup, health, latency, seen_country AS seenCountry, checked_at AS checkedAt, expires_on AS expiresOn, created_at AS createdAt
          FROM proxies ORDER BY created_at, label`,
     ),
   ]);
   return json({ now: Date.now(), users: users.results, devices: devices.results, proxies: proxies.results });
+}
+
+export async function extras(env) {
+  const [alerts, gateway] = await Promise.all([alertInfo(env), gatewayInfo(env)]);
+  return json({ now: Date.now(), alerts, gateway });
 }
 
 export async function activity(env) {
@@ -181,6 +191,7 @@ function proxyFields(input) {
     country,
     maxUsers: whole(input.maxUsers, 'the people limit', 1, 200),
     expiresOn,
+    isBackup: input.isBackup ? 1 : 0,
   };
 }
 
@@ -196,10 +207,10 @@ export async function addProxies(request, env) {
   for (const item of items) {
     const p = proxyFields(item);
     steps.push(env.DB.prepare(
-      `INSERT INTO proxies (id, label, protocol, host, port, username, password_enc, country, max_users, expires_on, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO proxies (id, label, protocol, host, port, username, password_enc, country, max_users, expires_on, is_backup, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(crypto.randomUUID(), p.label, p.protocol, p.host, p.port, p.username,
-      await encrypt(env.APP_SECRET, password(item.password)), p.country, p.maxUsers, p.expiresOn, now));
+      await encrypt(env.APP_SECRET, password(item.password)), p.country, p.maxUsers, p.expiresOn, p.isBackup, now));
   }
   steps.push(log(env, items.length === 1 ? `Added ${items[0].label}` : `Added ${items.length} IPs`));
   await env.DB.batch(steps);
@@ -211,24 +222,27 @@ export async function updateProxy(request, env, id) {
   const old = await find(env, 'proxies', id, 'IP');
   const p = proxyFields({
     label: old.label, protocol: old.protocol, host: old.host, port: old.port, username: old.username,
-    country: old.country, maxUsers: old.max_users, expiresOn: old.expires_on, ...input,
+    country: old.country, maxUsers: old.max_users, expiresOn: old.expires_on, isBackup: old.is_backup, ...input,
   });
   const assigned = old.max_users - await seatsLeft(env, old);
   if (p.maxUsers < assigned) {
     throw new HttpError(409, `${assigned} people use this IP. Move some of them before lowering the limit.`);
   }
+  if (p.isBackup && !old.is_backup && assigned) throw new HttpError(409, 'Move everyone off this IP before keeping it as a backup.');
   // A blank password means "keep the current one".
   const secret = password(input.password);
   const passwordEnc = secret ? await encrypt(env.APP_SECRET, secret) : old.password_enc;
   const enabled = 'enabled' in input ? (input.enabled ? 1 : 0) : old.enabled;
   // Laptops only reconnect when the connection itself changed, not for a new label or limit.
-  const reconnect = secret || ['protocol', 'host', 'port', 'username'].some((k) => p[k] !== old[k]);
+  const reconnect = Boolean(secret) || ['protocol', 'host', 'port', 'username'].some((k) => p[k] !== old[k]);
 
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE proxies SET label = ?, protocol = ?, host = ?, port = ?, username = ?, password_enc = ?, country = ?,
-         max_users = ?, expires_on = ?, enabled = ?, rev = rev + ? WHERE id = ?`,
-    ).bind(p.label, p.protocol, p.host, p.port, p.username, passwordEnc, p.country, p.maxUsers, p.expiresOn, enabled, reconnect ? 1 : 0, id),
+         max_users = ?, expires_on = ?, is_backup = ?, enabled = ?, rev = rev + ?,
+         fails = CASE WHEN ? THEN 0 ELSE fails END, health = CASE WHEN ? THEN 'new' ELSE health END, checked_at = CASE WHEN ? THEN 0 ELSE checked_at END
+       WHERE id = ?`,
+    ).bind(p.label, p.protocol, p.host, p.port, p.username, passwordEnc, p.country, p.maxUsers, p.expiresOn, p.isBackup, enabled, reconnect ? 1 : 0, reconnect ? 1 : 0, reconnect ? 1 : 0, reconnect ? 1 : 0, id),
     log(env, enabled !== old.enabled ? `Turned ${enabled ? 'on' : 'off'} ${p.label}` : `Updated ${p.label}${secret ? ' with a new password' : ''}`),
   ]);
   return json({ ok: true });
@@ -244,6 +258,7 @@ export async function moveEveryone(request, env, id) {
   if (moving > free) throw new HttpError(409, `${to.label} has room for ${free}, but ${moving} people need to move.`);
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET proxy_id = ? WHERE proxy_id = ?').bind(toId, id),
+    env.DB.prepare('UPDATE proxies SET is_backup = 0 WHERE id = ?').bind(toId),
     log(env, `Moved everyone (${moving}) from ${from.label} to ${to.label}`),
   ]);
   return json({ ok: true, moved: moving });

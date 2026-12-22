@@ -4,6 +4,7 @@ Gives each team member a UK IP in a separate work browser, controlled from one a
 
 - `server/` is the admin panel and API. It runs on Cloudflare's free plan.
 - `desktop/` is the Windows app.
+- `gateway/` is the optional gateway for your own server.
 - `tests/` runs both together against fake proxies.
 
 ## Set it up once
@@ -36,14 +37,25 @@ Link a "Download Node Connect" button to the download address above. The app use
 
 ## Change the server
 
-After editing anything in `server/`, run `npm run deploy` there.
+After downloading a new copy, run `npm install` and `npm run setup` in `server/`. It keeps your data and keys.
 
 Lost the admin key? Run `npm run setup -- --new-admin-key`. This also signs out every open admin session.
 
+## Keep people working when an IP fails
+
+Mark at least one IP as **Keep as backup**. Every IP is tested through the internet every few minutes. When one fails twice in a row, everyone on it moves to a backup and you get an alert. A repaired IP becomes the new backup. Buy backups from a different seller or address range, so one block does not take out both.
+
+Turn on alerts under **Settings** on each phone that should get them. On iPhone, add the panel to the Home Screen first.
+
+## Gateway (optional, needs its own small server)
+
+With a gateway, laptops connect to your server and only that server knows the proxy passwords. It also gives laptops a second way to reach the panel. Use a new Ubuntu server that hosts nothing else, and ask the host whether a private staff gateway is allowed. In the panel, open **Settings**, choose **Set up the gateway** and follow the steps. Run the same command again later to update it.
+
 ## Limits to know
 
-- **The proxy password reaches each connected laptop's memory.** It is never shown or saved to disk, but a skilled person could extract it. When someone leaves on bad terms, change that password with your seller and update it in the panel.
-- **Off takes up to about a minute** to reach a laptop.
+- **Without a gateway, the proxy password reaches each connected laptop's memory.** It is never shown or saved to disk, but a skilled person could extract it. When someone leaves on bad terms, change that password with your seller and update it in the panel.
+- **Off takes up to about a minute** to reach a laptop, or about 10 seconds with a gateway.
+- **If the gateway's server stops, nobody can connect** until it is back or you turn the gateway off.
 - **If the server cannot be reached for 10 minutes, laptops disconnect.** Otherwise someone could block the server to avoid being turned off.
 - **Free plan:** about 100 people connected 10 hours a day fits within 100,000 requests a day. If you pass the limit, laptops disconnect until 00:00 UTC.
 - **The speed test uses about 4 MB** of proxy data each time.
@@ -53,5 +65,5 @@ Lost the admin key? Run `npm run setup -- --new-admin-key`. This also signs out 
 
 ```
 cd server && npm install && cd ..
-node --test tests/flow.test.mjs
+node --test tests/*.test.mjs
 ```

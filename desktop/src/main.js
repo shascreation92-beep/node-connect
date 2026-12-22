@@ -142,7 +142,7 @@ async function start() {
   if (port !== store.get('port')) store.set({ port });
 
   controller = new Controller({
-    api: createApi(apiUrl), forwarder, store, version: app.getVersion(),
+    api: createApi(apiUrl, () => store.get('gateway')), forwarder, store, version: app.getVersion(),
     deviceName: os.hostname().slice(0, 60) || 'Windows laptop',
   });
 
@@ -155,7 +155,7 @@ async function start() {
     }
     refresh();
   });
-  meter = createMeter({ controller, forwarder, speedUrl: createApi(apiUrl).speedUrl });
+  meter = createMeter({ controller, forwarder, speedUrl: controller.api.speedUrl });
   setInterval(async () => {
     if (!window?.isVisible() || controller.view.phase !== 'connected') return;
     window.webContents.send('stats', await meter.read());

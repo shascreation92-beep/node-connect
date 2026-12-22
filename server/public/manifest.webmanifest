@@ -1,0 +1,9 @@
+{
+  "name": "Node Connect admin",
+  "short_name": "Node Connect",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#6d4fe0",
+  "theme_color": "#6d4fe0",
+  "icons": [{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

@@ -68,6 +68,7 @@ h1 { font: 700 40px/1.05 "Space Grotesk"; letter-spacing: -.04em; }
 .team tr > :first-child { padding-left: 22px; }
 .team thead th { border: 0; color: var(--muted); font-size: 13px; font-weight: 600; padding-block: 13px 11px; }
 .team .group > * { background: var(--raised); color: var(--muted); padding-block: 14px; }
+.team .group .live { color: var(--good); } .team .group .trouble { color: var(--bad); } .team .group .wait { color: var(--fair); }
 .team .group th { font: 700 18px "Space Grotesk"; letter-spacing: -.025em; color: var(--ink); }
 .team .ends { text-align: right; padding-right: 22px; white-space: nowrap; }
 .team .ends > * + * { margin-left: 18px; }
@@ -112,6 +113,18 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
 
 .start { max-width: 620px; padding-top: 20px; }
 .start p { font-size: 17px; color: var(--muted); margin: 14px 0 24px; max-width: 52ch; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; align-items: start; }
+.panel { background: var(--surface); border-radius: 16px; padding: 26px 26px 24px; }
+.panel h2 { font: 700 23px "Space Grotesk"; letter-spacing: -.03em; }
+.panel p { color: var(--muted); margin-top: 8px; }
+.panel p b { color: var(--ink); }
+.panel .laptops { margin-top: 16px; }
+.panel .live { color: var(--good); } .panel .trouble { color: var(--bad); }
+.row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.copy { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-top: 16px; }
+.copy .hint { grid-column: 1 / -1; margin: 0; }
+.copy code { font: 500 13.5px/1.5 ui-monospace, Consolas, monospace; background: var(--raised); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
+.copy + p { margin-top: 20px; }
 .log { list-style: none; padding: 4px 22px; background: var(--surface); border-radius: 16px; }
 .log li { display: grid; grid-template-columns: 150px 1fr; padding: 11px 0; }
 .log li + li { border-top: 1px solid var(--line); }
@@ -141,5 +154,6 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
   .waiting, .waiting tbody { display: block; } .waiting caption { display: block; padding: 14px 18px 0; } .waiting tr { display: grid; grid-template-columns: auto 1fr; } .waiting tr td { overflow-wrap: anywhere; } .waiting .code { padding-left: 18px; padding-right: 18px; width: auto; } .waiting td:last-child { grid-column: 1 / -1; text-align: left; padding: 0 18px 16px; border: 0 !important; }
   .team th, .team td { padding-right: 10px; } .team tr > :first-child { padding-left: 16px; } .team .ends { padding-right: 16px; } .team .ends > * + * { margin-left: 12px; }
   .log li { grid-template-columns: 1fr; }
+  .top { overflow-x: auto; } .top > * { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }

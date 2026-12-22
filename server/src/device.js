@@ -1,11 +1,14 @@
+import { alertPhones } from './alerts.js';
 import { decrypt, matchCode, randomToken, sha256 } from './crypto.js';
 import { HttpError, body, email, json, text, throttle } from './http.js';
+import { gatewayFor } from './gateway.js';
+import { bumpVersion } from './settings.js';
 
 const MAX_WAITING_PER_EMAIL = 3;
 const MAX_WAITING_TOTAL = 300;
 const MAX_BYTES_PER_CHECK = 50 * 1024 ** 3;
 
-export async function register(request, env) {
+export async function register(request, env, id, ctx) {
   const input = await body(request);
   const address = email(input.email);
   const name = text(input.deviceName, 'a laptop name', { max: 60 });
@@ -28,6 +31,7 @@ export async function register(request, env) {
     `INSERT INTO devices (id, token_hash, email, name, code, status, app_version, last_seen, created_at)
      VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?7)`,
   ).bind(crypto.randomUUID(), await sha256(token), address, name, code, version, Date.now()).run();
+  ctx.waitUntil(alertPhones(env, 'Someone asks for access', `${address} on ${name}, code ${code}`));
   return json({ token, code }, 201);
 }
 
@@ -69,13 +73,24 @@ export async function checkIn(request, env) {
     month, bytes(input.up), bytes(input.down), device.id,
   ).run();
 
+  // A laptop in trouble moves its IP to the front of the next health check.
+  if (['auth', 'refused', 'unreachable'].includes(input.problem) && device.proxy_id) {
+    await env.DB.prepare(`UPDATE proxies SET checked_at = 0 WHERE id = ? AND health != 'down' AND checked_at < ?`)
+      .bind(device.proxy_id, Date.now() - 60_000).run();
+  }
+
   if (device.status !== 'approved') return json({ status: device.status, code: device.code });
   if (!device.user_enabled) return json({ status: 'off', name: device.user_name });
   if (!device.proxy_id || !device.proxy_enabled) return json({ status: 'no_ip', name: device.user_name });
 
-  const rev = `${device.proxy_id}.${device.rev}`;
+  const gateway = await gatewayFor(env);
+  const rev = [device.proxy_id, device.rev, gateway ? `${gateway.on}.${(await sha256(gateway.host + gateway.port + gateway.cert)).slice(0, 12)}` : ''].join('.');
   const reply = { status: 'on', name: device.user_name, rev, label: device.label, country: device.country };
-  if (input.rev !== rev) {
+  if (input.rev === rev) return json(reply);
+
+  // The gateway is also a second way to reach this server, so laptops always learn about it.
+  reply.gateway = gateway;
+  if (!gateway?.on) {
     reply.proxy = {
       protocol: device.protocol,
       host: device.host,
@@ -89,6 +104,6 @@ export async function checkIn(request, env) {
 
 export async function forget(request, env) {
   const device = await findDevice(request, env);
-  await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(device.id).run();
+  await env.DB.batch([env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(device.id), bumpVersion(env)]);
   return json({ ok: true });
 }

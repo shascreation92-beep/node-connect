@@ -35,7 +35,9 @@ export async function startServer(fixedPort) {
     if (path === 'login' && response.ok) cookie = response.headers.get('set-cookie').split(';')[0];
     return { status: response.status, ...(await response.json()) };
   }
-  return { url, admin, log: () => output, async stop() {
+  // Runs the scheduled health check now.
+  const runChecks = () => fetch(`${url}/cdn-cgi/handler/scheduled`).then((r) => r.text());
+  return { url, admin, runChecks, log: () => output, async stop() {
     const ended = new Promise((r) => child.once('exit', r));
     process.kill(-child.pid, 'SIGTERM');
     await ended;

@@ -1,17 +1,29 @@
 import * as admin from './admin.js';
+import * as alerts from './alerts.js';
 import * as device from './device.js';
+import * as gateway from './gateway.js';
+import { runChecks } from './health.js';
 import { HttpError, json } from './http.js';
+import { bumpVersion } from './settings.js';
 
 const routes = [
   ['POST', /^\/api\/device\/register$/, device.register],
   ['POST', /^\/api\/device\/check-in$/, device.checkIn],
   ['POST', /^\/api\/device\/forget$/, device.forget],
+  ['POST', /^\/api\/gateway\/sync$/, gateway.sync],
   ['POST', /^\/api\/admin\/login$/, admin.login],
   ['POST', /^\/api\/admin\/logout$/, admin.logout],
 ];
 
 const adminRoutes = [
-  ['GET', /^\/api\/admin\/state$/, (req, env) => admin.state(env)],
+  ['GET', /^\/api\/admin\/state$/, admin.state],
+  ['GET', /^\/api\/admin\/extras$/, (req, env) => admin.extras(env)],
+  ['POST', /^\/api\/admin\/phones$/, alerts.addPhone],
+  ['POST', /^\/api\/admin\/phones\/test$/, (req, env) => alerts.testAlert(env)],
+  ['DELETE', /^\/api\/admin\/phones\/([\w-]+)$/, (req, env, id) => alerts.removePhone(env, id)],
+  ['POST', /^\/api\/admin\/gateway$/, (req, env) => gateway.createGateway(env)],
+  ['PATCH', /^\/api\/admin\/gateway$/, gateway.switchGateway],
+  ['DELETE', /^\/api\/admin\/gateway$/, (req, env) => gateway.removeGateway(env)],
   ['GET', /^\/api\/admin\/activity$/, (req, env) => admin.activity(env)],
   ['POST', /^\/api\/admin\/requests\/([\w-]+)\/approve$/, admin.approve],
   ['POST', /^\/api\/admin\/requests\/([\w-]+)\/reject$/, (req, env, id) => admin.reject(env, id)],
@@ -46,7 +58,7 @@ function speedSample() {
   return new Response(stream, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store, no-transform' } });
 }
 
-async function route(request, env) {
+async function route(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/api/ip') {
     return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '' });
@@ -59,20 +71,26 @@ async function route(request, env) {
   if (url.pathname.startsWith('/api/admin/') && origin && origin !== url.origin) throw new HttpError(403, 'Open the admin panel directly.');
 
   const open = match(routes, request.method, url.pathname);
-  if (open) return open.handler(request, env);
+  if (open) return open.handler(request, env, open.id, ctx);
 
   const locked = match(adminRoutes, request.method, url.pathname);
   if (locked) {
     await admin.requireAdmin(request, env);
-    return locked.handler(request, env, locked.id);
+    const response = await locked.handler(request, env, locked.id);
+    if (request.method !== 'GET') await bumpVersion(env).run(); // the gateway picks up the change
+    return response;
   }
   throw new HttpError(404, 'Not found.');
 }
 
 export default {
-  async fetch(request, env) {
+  async scheduled(event, env) {
+    if (env.ADMIN_KEY && env.APP_SECRET) await runChecks(env);
+  },
+
+  async fetch(request, env, ctx) {
     try {
-      return await route(request, env);
+      return await route(request, env, ctx);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message, code: error.code }, error.status);
       console.error(error);

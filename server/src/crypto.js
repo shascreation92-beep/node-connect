@@ -5,6 +5,14 @@ const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const b64url = (buf) => toB64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+export const fromB64url = (s) => {
+  try {
+    return fromB64(s.replace(/-/g, '+').replace(/_/g, '/'));
+  } catch {
+    return new Uint8Array(0);
+  }
+};
+
 export const randomToken = (bytes = 32) => b64url(crypto.getRandomValues(new Uint8Array(bytes)));
 
 // No 0/O/1/I/L, so the code can be read out over the phone.

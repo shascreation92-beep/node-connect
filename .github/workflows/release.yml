@@ -22,7 +22,7 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci
         working-directory: server
-      - run: node --test tests/flow.test.mjs
+      - run: node --test --test-concurrency=1 tests/*.test.mjs
 
   release:
     needs: test

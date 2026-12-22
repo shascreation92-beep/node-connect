@@ -4,7 +4,8 @@ const COUNTRIES = { GB: 'United Kingdom', US: 'United States', CA: 'Canada', AU:
 const PROBLEMS = {
   auth: 'Proxy sign-in rejected', refused: 'Proxy is refusing connections', unreachable: 'Proxy is not responding', country: 'Sites may see the wrong country',
 };
-const PAGES = { team: 'Team', activity: 'Activity' };
+const PAGES = { team: 'Team', activity: 'Activity', settings: 'Settings' };
+const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/shascreation92-beep/node-connect/main/gateway/install.sh -o install.sh && sudo bash install.sh';
 
 const root = document.getElementById('root');
 const dialog = document.getElementById('dialog');
@@ -14,6 +15,7 @@ let page = Object.hasOwn(PAGES, location.hash.slice(1)) ? location.hash.slice(1)
 let search = '';
 let timer = null;
 let logEntries = null;
+let extras = null;
 let lastStatus = new Map();
 
 function el(tag, props, ...children) {
@@ -86,6 +88,15 @@ function usageOf(user) {
   return laptopsOf(user).filter((d) => d.usageMonth === month).reduce((sum, d) => sum + d.up + d.down, 0);
 }
 
+function healthOf(proxy) {
+  if (!proxy.enabled) return ['grey', 'Turned off'];
+  if (!proxy.checkedAt || proxy.health === 'new') return ['grey', 'First check in a few minutes'];
+  if (proxy.health === 'down') return ['trouble', 'Not working'];
+  if (proxy.health === 'country') return ['trouble', `Seen in ${COUNTRIES[proxy.seenCountry] || proxy.seenCountry}`];
+  const speed = `${(proxy.latency / 1000).toFixed(1)} sec`;
+  return proxy.health === 'slow' ? ['wait', `Slow, ${speed}`] : ['live', `Working, ${speed}`];
+}
+
 function renewal(proxy) {
   if (!proxy.expiresOn) return null;
   const today = new Date(data.now).setHours(0, 0, 0, 0);
@@ -128,11 +139,11 @@ function form({ title, intro, fields, submit, danger, left, save }) {
 const field = (label, control, { hint, wide } = {}) =>
   el('label', { className: wide ? 'wide' : '' }, label, control, hint && el('span', { className: 'hint' }, hint));
 
-function ipSelect(selected, { exclude, allowNone = true } = {}) {
-  const options = data.proxies.filter((p) => p.id !== exclude).map((p) => {
+function ipSelect(selected, { exclude, allowNone = true, allowBackup = false } = {}) {
+  const options = data.proxies.filter((p) => p.id !== exclude && (!p.isBackup || allowBackup)).map((p) => {
     const free = p.maxUsers - peopleOn(p).length;
     const current = p.id === selected;
-    const note = !p.enabled ? 'turned off' : free > 0 ? `${free} free` : 'full';
+    const note = !p.enabled ? 'turned off' : p.health === 'down' ? 'not working' : p.isBackup ? `backup, ${free} free` : free > 0 ? `${free} free` : 'full';
     return el('option', { value: p.id, selected: current, disabled: free < 1 && !current }, `${p.label} (${note})`);
   });
   return el('select', { name: 'proxyId' }, allowNone && el('option', { value: '', selected: !selected }, 'No IP yet'), options);
@@ -141,7 +152,7 @@ function ipSelect(selected, { exclude, allowNone = true } = {}) {
 function approveDialog(device) {
   const known = data.users.find((u) => u.email === device.email);
   const guess = known?.name || device.email.split('@')[0].split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
-  const best = known?.proxyId || data.proxies.find((p) => p.enabled && peopleOn(p).length < p.maxUsers)?.id || '';
+  const best = known?.proxyId || data.proxies.find((p) => p.enabled && !p.isBackup && p.health !== 'down' && peopleOn(p).length < p.maxUsers)?.id || '';
   const send = (form, replace) => api('POST', `requests/${device.id}/approve`, { name: form.get('name'), proxyId: form.get('proxyId'), replace });
   form({
     title: `Approve ${device.email}`,
@@ -177,7 +188,7 @@ function personDialog(user) {
     title: user.name,
     intro: user.email,
     fields: [
-      el('label', { className: 'wide switch-row' }, 'Access', el('input', { type: 'checkbox', role: 'switch', name: 'enabled', checked: Boolean(user.enabled) })),
+      switchRow('enabled', user.enabled, 'Access'),
       field('Name', el('input', { name: 'name', value: user.name, required: true, maxLength: 80 })),
       field('IP', ipSelect(user.proxyId)),
       field('Laptops allowed', el('input', { name: 'deviceLimit', type: 'number', min: 1, max: 10, value: user.deviceLimit, required: true })),
@@ -228,6 +239,9 @@ const countrySelect = (value) => el('select', { name: 'country' }, Object.entrie
 const protocolSelect = (value) => el('select', { name: 'protocol' }, [['http', 'HTTP'], ['socks5', 'SOCKS5']]
   .map(([code, name]) => el('option', { value: code, selected: code === value }, name)));
 
+const switchRow = (name, on, label, hint) => el('label', { className: 'wide switch-row' },
+  el('span', {}, label, hint && el('span', { className: 'hint' }, hint)), el('input', { type: 'checkbox', role: 'switch', name, checked: Boolean(on) }));
+
 function addDialog() {
   form({
     title: 'Add IPs',
@@ -239,6 +253,7 @@ function addDialog() {
       field('Country', countrySelect('GB')),
       field('Type', protocolSelect('http'), { hint: 'Your seller tells you which' }),
       field('Renewal date', el('input', { name: 'expiresOn', type: 'date' }), { wide: true, hint: 'Optional. You get a warning 5 days before' }),
+      switchRow('isBackup', false, 'Keep as backup', 'Stays empty until another IP fails'),
     ],
     submit: 'Add IPs',
     async save(values) {
@@ -252,7 +267,7 @@ function addDialog() {
         used.add(`${label} ${number}`.toLowerCase());
         return {
           ...read, protocol: read.protocol || values.get('protocol'), label: `${label} ${number}`, country: values.get('country'),
-          maxUsers: Number(values.get('maxUsers')), expiresOn: values.get('expiresOn'),
+          maxUsers: Number(values.get('maxUsers')), expiresOn: values.get('expiresOn'), isBackup: values.has('isBackup'),
         };
       });
       const { added } = await api('POST', 'proxies', { items });
@@ -267,7 +282,8 @@ function ipDialog(proxy) {
     title: proxy.label,
     intro: `${plural(people, 'person uses', 'people use')} this IP.`,
     fields: [
-      el('label', { className: 'wide switch-row' }, 'In use', el('input', { type: 'checkbox', role: 'switch', name: 'enabled', checked: Boolean(proxy.enabled) })),
+      switchRow('enabled', proxy.enabled, 'Turned on'),
+      switchRow('isBackup', proxy.isBackup, 'Keep as backup', people ? 'Move everyone off it first' : 'Stays empty until another IP fails'),
       field('Name', el('input', { name: 'label', value: proxy.label, required: true, maxLength: 40 })),
       field('People per IP', el('input', { name: 'maxUsers', type: 'number', min: 1, max: 200, value: proxy.maxUsers, required: true })),
       field('Host', el('input', { name: 'host', value: proxy.host, required: true, spellcheck: false })),
@@ -282,7 +298,7 @@ function ipDialog(proxy) {
     submit: 'Save',
     async save(values) {
       await api('PATCH', `proxies/${proxy.id}`, {
-        ...Object.fromEntries(values), port: Number(values.get('port')), maxUsers: Number(values.get('maxUsers')), enabled: values.has('enabled'),
+        ...Object.fromEntries(values), port: Number(values.get('port')), maxUsers: Number(values.get('maxUsers')), enabled: values.has('enabled'), isBackup: values.has('isBackup'),
       });
       return 'Saved. Apps update within a minute';
     },
@@ -297,7 +313,7 @@ const deleteIp = (proxy) => form({
 const moveDialog = (proxy) => form({
   title: `Move everyone off ${proxy.label}`,
   intro: `${plural(peopleOn(proxy).length, 'person switches', 'people switch')} to the new IP within about a minute.`,
-  fields: [field('Move to', ipSelect('', { exclude: proxy.id, allowNone: false }), { wide: true })],
+  fields: [field('Move to', ipSelect('', { exclude: proxy.id, allowNone: false, allowBackup: true }), { wide: true })],
   submit: 'Move everyone',
   async save(values) {
     if (!values.get('proxyId')) throw new Error('No other IP has free places. Add an IP first.');
@@ -322,8 +338,12 @@ function alarmBlock() {
   const lines = [];
   for (const proxy of data.proxies) {
     const hit = peopleOn(proxy).map(statusOf).filter(([kind]) => kind === 'trouble');
-    if (hit.length) lines.push(`${proxy.label}: ${hit[0][1].toLowerCase()} (${plural(hit.length, 'person', 'people')})`);
+    const [kind, health] = healthOf(proxy);
+    if (kind === 'trouble') lines.push(`${proxy.label}: ${health.toLowerCase()}${peopleOn(proxy).length ? `, ${plural(peopleOn(proxy).length, 'person', 'people')} on it` : ''}`);
+    else if (hit.length) lines.push(`${proxy.label}: ${hit[0][1].toLowerCase()} (${plural(hit.length, 'person', 'people')})`);
   }
+  const inUse = data.proxies.filter((p) => p.enabled && !p.isBackup);
+  if (inUse.length > 1 && !data.proxies.some((p) => p.isBackup && p.enabled && p.health !== 'down')) lines.push('No backup IP is ready. Add one, so people keep working if an IP fails');
   const due = data.proxies.filter((p) => renewal(p)?.urgent).map((p) => p.label);
   if (due.length) lines.push(`Renew ${due.length > 3 ? plural(due.length, 'IP') : due.join(', ')} with your seller, then update the date here`);
   return lines.length ? el('div', { className: 'alarm', role: 'alert' }, lines.map((l) => el('p', {}, l))) : null;
@@ -360,8 +380,8 @@ function personRow(user) {
 function group(title, facts, buttons, people) {
   return el('tbody', {},
     el('tr', { className: 'group' },
-      el('th', { scope: 'rowgroup' }, title, el('span', { className: 'sub' }, facts.filter(Boolean).join(', '))),
-      [0, 1, 2, 3].map((i) => el('td', { className: 'wide-only' }, facts[i] || '')),
+      el('th', { scope: 'rowgroup' }, title, el('span', { className: 'sub' }, facts.filter(Boolean).map((f) => (Array.isArray(f) ? f[1] : f)).join(', '))),
+      [0, 1, 2, 3].map((i) => el('td', { className: `wide-only ${Array.isArray(facts[i]) ? facts[i][0] : ''}` }, Array.isArray(facts[i]) ? facts[i][1] : facts[i] || '')),
       el('td', { className: 'ends' }, buttons)),
     people.map(personRow));
 }
@@ -375,7 +395,7 @@ function teamGroups() {
     const people = everyone.filter(matches);
     if (wanted && !people.length) return null;
     return group(proxy.label,
-      [`${proxy.host}`, `${everyone.length} of ${proxy.maxUsers} places used`, proxy.enabled ? renewal(proxy)?.text : 'Turned off'],
+      [proxy.host, healthOf(proxy), proxy.isBackup ? `Backup for ${proxy.maxUsers}` : `${everyone.length} of ${proxy.maxUsers} places`, renewal(proxy)?.text],
       [everyone.length ? el('button', { className: 'link', 'aria-label': `Move everyone off ${proxy.label}`, onclick: () => moveDialog(proxy) }, 'Move all') : null,
         el('button', { className: 'link', 'aria-label': `Edit ${proxy.label}`, onclick: () => ipDialog(proxy) }, 'Edit IP')], people);
   });
@@ -391,14 +411,14 @@ function teamPage() {
       el('button', { className: 'btn main', onclick: addDialog }, 'Add IPs'))];
   }
   const live = data.users.filter((u) => statusOf(u)[0] === 'live').length;
-  const free = data.proxies.filter((p) => p.enabled).reduce((n, p) => n + Math.max(0, p.maxUsers - peopleOn(p).length), 0);
+  const free = data.proxies.filter((p) => p.enabled && !p.isBackup).reduce((n, p) => n + Math.max(0, p.maxUsers - peopleOn(p).length), 0);
   const table = el('table', { className: 'team' });
   const heading = el('thead', {}, el('tr', {}, ['Person', 'Email', 'Now', 'Last seen', 'Data this month'].map((h, i) => el('th', { scope: 'col', className: i ? 'wide-only' : '' }, h)), el('th', { scope: 'col', className: 'ends' }, 'Access')));
   const fill = () => table.replaceChildren(heading, ...teamGroups());
   fill();
   return [requestsBlock(), alarmBlock(),
     el('div', { className: 'head' },
-      el('div', {}, el('h1', {}, `${live} of ${data.users.length} connected`), el('p', {}, `${plural(data.proxies.length, 'IP')}, ${plural(free, 'free place')}`)),
+      el('div', {}, el('h1', {}, `${live} of ${data.users.length} connected`), el('p', {}, `${plural(data.proxies.length, 'IP')}, ${plural(free, 'free place')}, ${plural(data.proxies.filter((p) => p.isBackup).length, 'backup')}`)),
       el('div', { className: 'tools' },
         el('input', { id: 'search', type: 'search', value: search, placeholder: 'Find a person', 'aria-label': 'Find a person', oninput(e) { search = e.target.value; fill(); } }),
         el('button', { className: 'btn main', onclick: addDialog }, 'Add IPs'))),
@@ -412,6 +432,90 @@ function activityPage() {
     logEntries.length ? el('ul', { className: 'log' }, logEntries.map((a) => el('li', {}, el('time', {}, when.format(a.at)), el('span', {}, a.text)))) : el('p', {}, 'Nothing has changed yet.')];
 }
 
+// ---- Settings ----
+const pushReady = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let thisPhone = null; // this browser's own alert subscription
+
+function deviceName() {
+  const agent = navigator.userAgent;
+  const device = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : /Windows/.test(agent) ? 'Windows PC' : /Mac/.test(agent) ? 'Mac' : 'Device';
+  const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox' : /Chrome\//.test(agent) ? 'Chrome' : 'Safari';
+  return `${device}, ${browser}`;
+}
+
+const readKey = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+async function turnOnAlerts() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser, then try again.');
+  const worker = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  await (await worker.pushManager.getSubscription())?.unsubscribe();
+  const made = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: readKey(extras.alerts.publicKey) });
+  const { endpoint, keys } = made.toJSON();
+  await api('POST', 'phones', { endpoint, p256dh: keys.p256dh, auth: keys.auth, name: deviceName() });
+  thisPhone = endpoint;
+}
+
+const run = (action, done) => async (event) => {
+  const button = event.target;
+  button.disabled = true;
+  try {
+    await action();
+    if (done) toast(done);
+    await refresh();
+  } catch (problem) { toast(problem.message); }
+  button.disabled = false;
+};
+
+function alertsBlock() {
+  const { phones } = extras.alerts;
+  const here = phones.some((p) => p.endpoint === thisPhone);
+  const iphone = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
+  return el('section', { className: 'panel' }, el('h2', {}, 'Phone alerts'),
+    el('p', {}, 'Get a message when someone asks for access, an IP fails or recovers, or the gateway stops. Open this page on your phone and turn alerts on there.'),
+    iphone && el('p', {}, el('b', {}, 'On iPhone: '), 'tap Share, then Add to Home Screen, and open Node Connect from there first.'),
+    phones.length ? el('ul', { className: 'laptops' }, phones.map((p) => el('li', {},
+      el('span', {}, el('b', {}, p.name), p.endpoint === thisPhone && ' (this device)'),
+      el('button', { className: 'link', onclick: run(() => api('DELETE', `phones/${p.id}`), 'Alerts are off for that device') }, 'Remove')))) : null,
+    el('div', { className: 'row' },
+      !here && el('button', { className: 'btn main', disabled: !pushReady, onclick: run(turnOnAlerts, 'Alerts are on for this device') }, 'Turn on alerts here'),
+      phones.length ? el('button', { className: 'btn', onclick: run(() => api('POST', 'phones/test', {}), 'Test alert sent') }, 'Send a test') : null),
+    !pushReady && !iphone && el('p', { className: 'hint' }, 'This browser cannot receive alerts. Use Chrome on Android.'));
+}
+
+const copyBox = (label, value) => el('div', { className: 'copy' }, el('span', { className: 'hint' }, label), el('code', {}, value),
+  el('button', { className: 'btn', type: 'button', onclick: async () => { await navigator.clipboard.writeText(value); toast('Copied'); } }, 'Copy'));
+
+async function newGateway() {
+  const { key } = await api('POST', 'gateway', {});
+  openDialog(el('form', { method: 'dialog' }, el('h2', {}, 'Install the gateway'),
+    el('p', {}, 'Use a new Ubuntu server that does not host a website. Sign in to it, then run this command:'),
+    copyBox('Command', INSTALL),
+    el('p', {}, 'It asks for two things:'), copyBox('Panel address', location.origin), copyBox('Gateway key, shown only now', key),
+    el('p', {}, 'When it says Done, come back here and turn the gateway on.'),
+    el('div', { className: 'dialog-actions' }, el('button', { className: 'btn main' }, 'I have copied the key'))));
+}
+
+const confirmGateway = (title, intro, submit, action, done) => form({ title, intro, submit, danger: true, save: async () => { await action(); return done; } });
+
+function gatewayBlock() {
+  const g = extras.gateway;
+  const answering = g.seen && extras.now - g.seen < 3 * 60_000;
+  const status = !g.created ? 'Not set up' : !g.seen ? 'Waiting for the server to report in' : answering ? `Running on ${g.host}` : `Last heard from ${ago(g.seen)}`;
+  return el('section', { className: 'panel' }, el('h2', {}, 'Gateway'),
+    el('p', {}, 'Your own small server between laptops and proxies. Proxy passwords never reach a laptop, turning someone off works within about 10 seconds, and laptops get a second way to reach this panel.'),
+    el('ul', { className: 'laptops' },
+      el('li', {}, 'Server', el('b', { className: g.created && g.seen ? (answering ? 'live' : 'trouble') : '' }, status)),
+      g.seen ? el('li', {}, el('span', {}, 'Send everyone through it', el('span', { className: 'hint' }, 'If this server stops, nobody can connect until it is back or you turn this off')),
+        el('input', { type: 'checkbox', role: 'switch', checked: g.on, 'aria-label': 'Send everyone through the gateway', onchange: run(() => api('PATCH', 'gateway', { on: !g.on }), g.on ? 'Gateway is off. Laptops switch within a minute' : 'Gateway is on. Laptops switch within a minute') })) : null),
+    el('div', { className: 'row' },
+      !g.created ? el('button', { className: 'btn main', onclick: run(newGateway) }, 'Set up the gateway')
+        : [el('button', { className: 'btn', onclick: () => confirmGateway('Make a new gateway key?', 'The old key stops working at once, and the gateway turns off until you install it again.', 'Make a new key', async () => { closeDialog(); await newGateway(); }, '') }, 'New key'),
+          el('button', { className: 'btn danger', onclick: () => confirmGateway('Remove the gateway?', 'Laptops go back to connecting to the proxies directly.', 'Remove', () => api('DELETE', 'gateway'), 'Gateway removed') }, 'Remove')]));
+}
+
+const settingsPage = () => [el('div', { className: 'head' }, el('h1', {}, 'Settings')), extras && el('div', { className: 'panels' }, alertsBlock(), gatewayBlock())];
+
 function draw() {
   const typing = document.activeElement?.id === 'search' ? document.activeElement.selectionStart : null;
   const waiting = pending().length;
@@ -420,7 +524,7 @@ function draw() {
     el('nav', { className: 'top', 'aria-label': 'Main' }, el('b', {}, 'Node Connect'),
       Object.entries(PAGES).map(([key, name]) => el('button', { 'aria-current': key === page ? 'page' : null, onclick: () => go(key) }, name)),
       el('button', { className: 'out', onclick: signOut }, 'Sign out')),
-    el('main', {}, { team: teamPage, activity: activityPage }[page]())));
+    el('main', {}, { team: teamPage, activity: activityPage, settings: settingsPage }[page]())));
   lastStatus = new Map(data.users.map((u) => [u.id, statusOf(u)[1]]));
   if (typing !== null) {
     const box = document.getElementById('search');
@@ -439,11 +543,14 @@ async function go(next) {
 async function refresh() {
   clearTimeout(timer);
   try {
-    const [state, log] = await Promise.all([api('GET', 'state'), page === 'activity' ? api('GET', 'activity') : null]);
-    const before = JSON.stringify([data && { ...data, now: 0 }, logEntries]);
+    const [state, log, more] = await Promise.all([
+      api('GET', 'state'), page === 'activity' ? api('GET', 'activity') : null, page === 'settings' ? api('GET', 'extras') : null,
+    ]);
+    const before = JSON.stringify([data && { ...data, now: 0 }, logEntries, extras]);
     data = state;
     if (log) logEntries = log.activity;
-    const changed = before !== JSON.stringify([{ ...data, now: 0 }, logEntries]);
+    if (more) extras = more;
+    const changed = before !== JSON.stringify([{ ...data, now: 0 }, logEntries, extras]);
     // Leave the page alone while a dialog is open or nothing changed, so clicks never miss.
     if (!dialog.open && (changed || !root.querySelector('.shell'))) draw();
   } finally {
@@ -485,6 +592,11 @@ function showLogin() {
     el('input', { type: 'text', name: 'username', value: 'admin', autocomplete: 'username', hidden: true }),
     el('label', { htmlFor: 'key' }, 'Admin key from setup'), el('div', {}, input, button), error)));
   input.focus();
+}
+
+if (pushReady) {
+  navigator.serviceWorker.getRegistration('/').then((worker) => worker?.pushManager.getSubscription())
+    .then((made) => { thisPhone = made?.endpoint || null; if (data) draw(); }).catch(() => {});
 }
 
 refresh().catch((problem) => { if (!root.childElementCount) { showLogin(); if (problem.code !== 'signed_out') toast(problem.message); } });

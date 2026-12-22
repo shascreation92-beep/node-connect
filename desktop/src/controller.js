@@ -105,7 +105,7 @@ class Controller extends EventEmitter {
     this.#stopTraffic();
     this.#proxy = null;
     this.#rev = '';
-    this.store.set({ token: '', code: '', wanted: false });
+    this.store.set({ token: '', code: '', wanted: false, gateway: null });
     this.#set({ phase: 'welcome', name: '', label: '', code: '', problem: '', warning: '', offline: false });
   }
 
@@ -207,8 +207,10 @@ class Controller extends EventEmitter {
 
     const wasWaiting = this.view.phase === 'waiting';
     Object.assign(this.view, { label: reply.label, country: reply.country });
-    if (reply.proxy) {
-      this.#proxy = reply.proxy;
+    if ('gateway' in reply) this.store.set({ gateway: reply.gateway }); // kept as the backup address
+    const proxy = reply.gateway?.on ? { protocol: 'gateway', ...reply.gateway, token: this.store.get('token') } : reply.proxy;
+    if (proxy) {
+      this.#proxy = proxy;
       this.#rev = reply.rev;
       this.#verifiedAt = 0;
     }
