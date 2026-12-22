@@ -1,0 +1,27 @@
+name: Test whole laptop on Windows
+
+on:
+  workflow_call: # every release has to pass this first
+  push:
+    branches: [whole-laptop]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v6
+        with: { go-version: '1.26', cache: false }
+      - name: Build the service
+        run: go vet . && bash build.sh
+        working-directory: engine
+      - name: Try to get around it
+        run: node --test --test-concurrency=1 --test-reporter=spec tests/windows/whole-laptop.mjs

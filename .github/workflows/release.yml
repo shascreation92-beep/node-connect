@@ -24,8 +24,11 @@ jobs:
         working-directory: server
       - run: node --test --test-concurrency=1 tests/*.test.mjs
 
+  whole-laptop:
+    uses: ./.github/workflows/whole-laptop.yml
+
   release:
-    needs: test
+    needs: [test, whole-laptop]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -41,6 +44,9 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use a version like 1.0.1"; exit 1; }
           node -e "if (!/^https:\/\//.test(require('./app.config.json').apiUrl)) { console.log('::error::Run npm run setup in the server folder, then push desktop/app.config.json'); process.exit(1) }"
           npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - uses: actions/setup-go@v6
+        with: { go-version: '1.26', cache: false }
+      - run: bash ../engine/build.sh
       - run: npm ci
       - run: npm run build
       - name: Check that the app starts on Windows
@@ -53,6 +59,17 @@ jobs:
           if ($app.HasExited -or -not (Test-Path $settings)) { Write-Output "::error::The app did not start"; exit 1 }
           Stop-Process -Id $app.Id -Force
           Write-Output "The app started and saved its settings."
+      - name: Check that installing works, and that uninstalling leaves nothing running
+        shell: pwsh
+        run: |
+          Start-Process "dist\Node-Connect-Setup.exe" -ArgumentList "/S" -Wait
+          $folder = Split-Path (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Node Connect.exe" | Select-Object -First 1).FullName
+          & "$folder\resources\engine\node-connect-engine.exe" install
+          if ((Get-Service NodeConnectEngine).Status -ne "Running") { Write-Output "::error::The service did not start"; exit 1 }
+          Start-Process "$folder\Uninstall Node Connect.exe" -ArgumentList "/S" -Wait
+          for ($i = 0; $i -lt 60 -and (Get-Service NodeConnectEngine -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (Get-Service NodeConnectEngine -ErrorAction SilentlyContinue) { Write-Output "::error::The service is still there"; exit 1 }
+          Write-Output "Installed, started, and removed again."
       # Publishes the same files that just passed the check above.
       - name: Publish
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}', VERSION: '${{ inputs.version }}' }

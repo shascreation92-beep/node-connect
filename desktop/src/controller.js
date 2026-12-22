@@ -1,5 +1,6 @@
 // Decides what the app is doing. It has no windows or buttons, so it can be tested on its own.
 const { EventEmitter } = require('node:events');
+const net = require('node:net');
 
 const MINUTE = 60_000;
 const DEFAULT_TIMES = {
@@ -26,15 +27,17 @@ class Controller extends EventEmitter {
   #failures = 0;
   #errorCheckAt = 0;
 
-  constructor({ api, forwarder, store, deviceName, version, times = {}, now = Date.now }) {
+  constructor({ api, forwarder, laptop, relayPort, store, deviceName, version, times = {}, now = Date.now }) {
     super();
-    Object.assign(this, { api, forwarder, store, deviceName, version, now, times: { ...DEFAULT_TIMES, ...times } });
+    Object.assign(this, { api, forwarder, laptop, relayPort, store, deviceName, version, now, times: { ...DEFAULT_TIMES, ...times } });
     this.wanted = store.get('wanted') === true;
     this.view = {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
+      laptopAllowed: false, laptopWanted: store.get('laptop') === true, laptopState: 'off', laptopProblem: '',
     };
+    laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
       // One site failing is normal. A rejected sign-in or dead proxy affects every site.
       const recent = this.now() - this.#errorCheckAt < this.times.errorCheckGap;
@@ -53,7 +56,50 @@ class Controller extends EventEmitter {
   close() {
     this.#closed = true;
     clearTimeout(this.#timer);
+    this.laptop?.turnOff();
     this.forwarder.stop();
+  }
+
+  // ---- Whole laptop ----
+
+  async useLaptop(on) {
+    if (on && !this.view.laptopAllowed) throw new Error('Ask your admin to allow this for you.');
+    this.#wantLaptop(false);
+    this.laptop.turnOff();
+    this.#set({ laptopProblem: '' });
+    if (!on) return;
+    this.#set({ laptopState: 'permission' });
+    const ready = await this.laptop.ready() || await this.laptop.install();
+    if (this.view.laptopState !== 'permission') return; // changed meanwhile, or permission was not given
+    this.#wantLaptop(ready);
+    this.#set({ laptopState: 'off' });
+  }
+
+  #wantLaptop(on) {
+    this.store.set({ laptop: on });
+    this.view.laptopWanted = on;
+  }
+
+  #laptopChanged() {
+    const { state, problem } = this.laptop;
+    if (state === 'failed') this.#wantLaptop(false);
+    Object.assign(this.view, { laptopState: state, laptopProblem: problem });
+    this.emit('change', this.view);
+  }
+
+  // Starts once the UK connection is proven, and then stays on through any trouble, so the
+  // laptop's own address never slips out. Only a decision, by the user or the admin, ends it.
+  #syncLaptop() {
+    if (!this.laptop || this.#closed) return;
+    const { phase, laptopAllowed, laptopWanted } = this.view;
+    if (!laptopAllowed || !laptopWanted || !['starting', 'connecting', 'connected', 'problem'].includes(phase)) {
+      if (!['off', 'failed'].includes(this.laptop.state)) this.laptop.turnOff();
+    } else if (phase === 'connected') {
+      const names = [new URL(this.api.ipUrl).hostname, this.#proxy?.host, this.store.get('gateway')?.host];
+      const direct = [...new Set(names.filter((name) => name && !net.isIP(name)))];
+      this.laptop.turnOn({ port: this.relayPort, direct }, (seen) => seen.ip === this.view.ip
+        || (seen.country === this.view.exitCountry && seen.ip !== this.view.ownIp));
+    }
   }
 
   // Shown before connecting, so people can see what changes. It is never stored.
@@ -64,6 +110,7 @@ class Controller extends EventEmitter {
 
   #set(patch) {
     Object.assign(this.view, patch);
+    this.#syncLaptop();
     this.emit('change', this.view);
   }
 
@@ -178,6 +225,7 @@ class Controller extends EventEmitter {
     if (this.view.offline) this.#failures = 0;
     this.view.offline = false;
     if (reply.name) this.view.name = reply.name;
+    this.view.laptopAllowed = reply.wholeLaptop === true;
     return this.#apply(reply);
   }
 

@@ -17,12 +17,14 @@
     "productName": "Node Connect",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["src/**", "ui/**", "app.config.json", "build/icon.png"],
+    "extraResources": [{ "from": "engine", "to": "engine", "filter": ["*.exe", "*.txt"] }],
     "electronLanguages": ["en-US"],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico" },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": true,
+      "include": "build/installer.nsh",
       "artifactName": "Node-Connect-Setup.${ext}"
     },
     "publish": { "provider": "github", "owner": "shascreation92-beep", "repo": "node-connect", "releaseType": "release" }

@@ -6,6 +6,7 @@ const { createApi } = require('./api');
 const { openBrowser } = require('./browser');
 const { Controller } = require('./controller');
 const { Forwarder } = require('./forwarder');
+const { Laptop } = require('./laptop');
 const { createMeter } = require('./meter');
 const { createStore } = require('./store');
 
@@ -37,6 +38,7 @@ const state = () => ({
   version: app.getVersion(),
   update,
   openAtLogin: app.getLoginItemSettings().openAtLogin,
+  laptopAllowed: controller.view.laptopAllowed && Boolean(controller.laptop),
 });
 
 function showWindow() {
@@ -113,6 +115,7 @@ const actions = {
     if (controller.view.phase !== 'connected') throw new Error('Connect first, then open the work browser.');
     await openBrowser(profile(), port);
   },
+  laptop: (on) => controller.useLaptop(on === true),
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
   openAtLogin: (on) => app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] }),
@@ -141,15 +144,17 @@ async function start() {
   port = await forwarder.listen(store.get('port'));
   if (port !== store.get('port')) store.set({ port });
 
+  const api = createApi(apiUrl, () => store.get('gateway'));
+  const folder = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'engine');
   controller = new Controller({
-    api: createApi(apiUrl, () => store.get('gateway')), forwarder, store, version: app.getVersion(),
+    api, forwarder, store, relayPort: port, laptop: process.platform === 'win32' ? new Laptop({ folder, checkUrl: api.ipUrl }) : null, version: app.getVersion(),
     deviceName: os.hostname().slice(0, 60) || 'Windows laptop',
   });
 
   let lastPhase = controller.view.phase;
   controller.on('change', (view) => {
     if (view.phase !== lastPhase) {
-      if (lastPhase === 'connected' && view.phase === 'problem') notify('UK connection lost', 'The work browser is paused. Reconnecting now.');
+      if (lastPhase === 'connected' && view.phase === 'problem') notify('UK connection lost', view.laptopWanted ? 'The internet on this laptop is paused. Reconnecting now.' : 'The work browser is paused. Reconnecting now.');
       if (lastPhase === 'connected' && view.phase === 'off') notify('Access turned off', 'Your admin turned off your UK access.');
       lastPhase = view.phase;
     }

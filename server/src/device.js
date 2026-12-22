@@ -40,7 +40,7 @@ const bytes = (v) => (Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), MAX_
 async function findDevice(request, env) {
   const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
   const row = token && await env.DB.prepare(
-    `SELECT d.id, d.status, d.code, u.enabled AS user_enabled, u.name AS user_name,
+    `SELECT d.id, d.status, d.code, u.enabled AS user_enabled, u.name AS user_name, u.whole_laptop,
             p.id AS proxy_id, p.enabled AS proxy_enabled, p.rev, p.label, p.country,
             p.protocol, p.host, p.port, p.username, p.password_enc
        FROM devices d
@@ -85,7 +85,7 @@ export async function checkIn(request, env) {
 
   const gateway = await gatewayFor(env);
   const rev = [device.proxy_id, device.rev, gateway ? `${gateway.on}.${(await sha256(gateway.host + gateway.port + gateway.cert)).slice(0, 12)}` : ''].join('.');
-  const reply = { status: 'on', name: device.user_name, rev, label: device.label, country: device.country };
+  const reply = { status: 'on', name: device.user_name, rev, label: device.label, country: device.country, wholeLaptop: device.whole_laptop === 1 };
   if (input.rev === rev) return json(reply);
 
   // The gateway is also a second way to reach this server, so laptops always learn about it.

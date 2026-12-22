@@ -4,6 +4,7 @@ Gives each team member a UK IP in a separate work browser, controlled from one a
 
 - `server/` is the admin panel and API. It runs on Cloudflare's free plan.
 - `desktop/` is the Windows app.
+- `engine/` is the Windows service behind **Whole laptop**.
 - `gateway/` is the optional gateway for your own server.
 - `tests/` runs both together against fake proxies.
 
@@ -47,6 +48,18 @@ Mark at least one IP as **Keep as backup**. Every IP is tested through the inter
 
 Turn on alerts under **Settings** on each phone that should get them. On iPhone, add the panel to the Home Screen first.
 
+## Whole laptop
+
+Normally only the work browser uses the UK IP. To send every browser and app on someone's laptop through it, open the person in the panel, turn on **Whole laptop** and save. A switch then appears in their app. The first time, Windows asks for permission, so they need an admin password if they are not an admin on that laptop.
+
+- **Calls:** proxies carry no call traffic, so WhatsApp, Zoom and similar calls may be poor or fail. Everything that is not normal web traffic is blocked instead of sent from the real address.
+- **If the UK connection is lost,** the whole laptop is paused until it is back or the person chooses **Use my normal internet**.
+- **If the app is closed or crashes,** the laptop returns to its normal internet.
+- **Printers and shared folders** on the same network keep working.
+- **Known gap:** if the background service itself crashes, the normal internet can come back for a few seconds until Windows restarts it.
+
+It uses [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), unchanged and with its license included in the app folder. `engine/build.sh` pins the exact version. Every release is first tested on a real Windows computer for ways around it.
+
 ## Gateway (optional, needs its own small server)
 
 With a gateway, laptops connect to your server and only that server knows the proxy passwords. It also gives laptops a second way to reach the panel. Use a new Ubuntu server that hosts nothing else, and ask the host whether a private staff gateway is allowed. In the panel, open **Settings**, choose **Set up the gateway** and follow the steps. Run the same command again later to update it.
@@ -59,11 +72,11 @@ With a gateway, laptops connect to your server and only that server knows the pr
 - **If the server cannot be reached for 10 minutes, laptops disconnect.** Otherwise someone could block the server to avoid being turned off.
 - **Free plan:** about 100 people connected 10 hours a day fits within 100,000 requests a day. If you pass the limit, laptops disconnect until 00:00 UTC.
 - **The speed test uses about 4 MB** of proxy data each time.
-- **Only the work browser uses the UK IP.** Other apps keep the normal connection.
+- **Only the work browser uses the UK IP** unless **Whole laptop** is on.
 
 ## Run the tests
 
 ```
 cd server && npm install && cd ..
-node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/*.test.mjs
 ```

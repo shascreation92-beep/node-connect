@@ -137,6 +137,25 @@ function speedTestButton() {
 }
 const drawSpeedTest = () => $('speed-test')?.replaceWith(speedTestButton());
 
+const LAPTOP_STATUS = { permission: 'Waiting for permission', starting: 'Starting', retrying: 'Reconnecting' };
+const LAPTOP_PROBLEMS = {
+  missing: 'Windows has to give permission again. Turn on Whole laptop and choose Yes.',
+  declined: 'Windows did not give permission. Turn on Whole laptop again and choose Yes.',
+  start: 'Whole laptop could not start. The work browser still works. Tell your admin.',
+  check: 'Whole laptop was turned off, because it did not use the right address. The work browser still works.',
+};
+const laptopClosed = (s) => ['on', 'retrying'].includes(s.laptopState);
+// A row with a switch, for people whose admin allows it.
+function laptopRow(s) {
+  if (!s.laptopAllowed) return null;
+  const busy = LAPTOP_STATUS[s.laptopState];
+  return ['Whole laptop', [busy && el('span', { className: 'fair' }, busy), el('input', {
+    type: 'checkbox', role: 'switch', id: 'laptop', checked: s.laptopWanted || Boolean(busy), disabled: s.laptopState === 'permission', 'aria-label': 'Send the whole laptop through the UK',
+    onchange: (event) => act('laptop', event.target.checked),
+  })], { className: 'switch' }];
+}
+const laptopNote = (s) => s.laptopAllowed && s.laptopProblem && el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem]);
+
 const PROBLEMS = {
   auth: ['Your UK address needs fixing', 'Its sign-in stopped working. Your admin can see this and has to update it.', 'Sign-in rejected'],
   refused: ['Your UK address is not working', 'It is refusing connections. Your admin can see the problem.', 'Refusing'],
@@ -156,12 +175,12 @@ const screens = {
   off: (s) => ['idle', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
   no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
   ready: (s) => ['idle', 'field', s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [title('Not connected')], [
-    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }]),
-    actions(button('Connect', 'main', 'connect'))]],
+    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], laptopRow(s)),
+    laptopNote(s), actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
     facts(['Your UK address', s.label || 'Checking'], ['Server', 'Working', { className: 'good' }], ['Connection', 'Checking', { className: 'fair' }]),
     actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
-  connected: (s) => ['live', 'live', [say(`Work sites see ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
+  connected: (s) => ['live', 'live', [say(s.laptopState === 'on' ? `Your whole laptop is seen in ${countryName(s.country)}` : `Work sites see ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
     el('dl', { className: 'speeds' },
       el('div', {}, el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
       el('div', {}, el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
@@ -170,15 +189,16 @@ const screens = {
       s.warning === 'country' ? ['Location', `Some sites may see ${countryName(s.exitCountry)}`, { className: 'fair' }] : null,
       s.offline ? ['Server', 'Not answering, retrying', { className: 'fair' }] : null,
       ['Connected', '0 sec', { id: 'session' }],
-      ['Top speed', speedTestButton()]),
-    actions(button('Open work browser', 'main', 'browser'), button('Disconnect', 'other', 'disconnect'))]],
+      s.laptopAllowed && s.laptopProblem ? null : ['Top speed', speedTestButton()], // makes room for the message
+      laptopRow(s)),
+    laptopNote(s), actions(button('Open work browser', 'main', 'browser'), button('Disconnect', 'other', 'disconnect'))]],
   problem: (s) => {
     const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
     return ['broken', 'trouble', [title(heading)], [note(text), facts(
       ['Server', s.problem === 'server' ? 'Not answering' : 'Working', { className: s.problem === 'server' ? 'bad' : 'good' }],
       ['UK address', status, { className: s.problem === 'server' ? '' : 'bad' }],
-      ['Work browser', 'Paused, your address is hidden'], ['Next try', 'Now', { id: 'next-try' }]),
-    actions(button('Stop trying', 'other', 'disconnect'))]];
+      [laptopClosed(s) ? 'This laptop' : 'Work browser', 'Paused, your address is hidden'], ['Next try', 'Now', { id: 'next-try' }]),
+    actions(button(laptopClosed(s) ? 'Use my normal internet' : 'Stop trying', 'other', 'disconnect'))]];
   },
   unconfigured: () => ['idle', 'field', [title('This copy is not set up')], [note('Ask your admin for the latest download link.')]],
 };
@@ -195,7 +215,7 @@ function render(next) {
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.laptopAllowed, next.laptopWanted, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
