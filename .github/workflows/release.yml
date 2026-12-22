@@ -42,6 +42,17 @@ jobs:
           node -e "if (!/^https:\/\//.test(require('./app.config.json').apiUrl)) { console.log('::error::Run npm run setup in the server folder, then push desktop/app.config.json'); process.exit(1) }"
           npm version "$VERSION" --no-git-tag-version --allow-same-version
       - run: npm ci
+      - run: npm run build
+      - name: Check that the app starts on Windows
+        shell: pwsh
+        run: |
+          $settings = "$env:APPDATA\Node Connect\settings.json"
+          $app = Start-Process "dist\win-unpacked\Node Connect.exe" -PassThru
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $settings); $i++) { Start-Sleep 1 }
+          Start-Sleep 5
+          if ($app.HasExited -or -not (Test-Path $settings)) { Write-Output "::error::The app did not start"; exit 1 }
+          Stop-Process -Id $app.Id -Force
+          Write-Output "The app started and saved its settings."
       - name: Build and publish
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
         run: npm run release

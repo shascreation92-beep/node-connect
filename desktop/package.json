@@ -26,6 +26,6 @@
       "deleteAppDataOnUninstall": true,
       "artifactName": "Node-Connect-Setup.${ext}"
     },
-    "publish": { "provider": "github", "releaseType": "release" }
+    "publish": { "provider": "github", "owner": "shascreation92-beep", "repo": "node-connect", "releaseType": "release" }
   }
 }
