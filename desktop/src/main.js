@@ -62,7 +62,7 @@ function createWindow() {
     show: false,
     icon,
     title: 'Node Connect',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1826' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#262142' : '#e4dff5',
     titleBarStyle: 'hidden',
     titleBarOverlay: titleBar(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },

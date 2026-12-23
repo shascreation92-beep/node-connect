@@ -8,16 +8,14 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <section class="field">
-    <canvas id="scene" aria-hidden="true"></canvas>
-    <header>
-      <span>Node Connect</span>
-      <button id="settings-open" type="button">Settings</button>
-    </header>
-    <div id="top" aria-live="polite"></div>
-  </section>
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <header>
+    <span>Node Connect</span>
+    <button id="settings-open" type="button">Settings</button>
+  </header>
+  <div id="top" aria-live="polite"></div>
   <main id="sheet"></main>
-  <button id="update" type="button" hidden>New version ready. Restart to update</button>
+  <button id="update" class="glass" type="button" hidden>New version ready. Restart to update</button>
 
   <dialog id="settings" aria-labelledby="settings-title">
     <h2 id="settings-title">Settings</h2>

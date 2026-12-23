@@ -111,12 +111,12 @@ function emailForm(s) {
       if (!/^\S+@\S+\.\S+$/.test(value)) return fail('Enter your full email, like ali@company.com.');
       submit.disabled = true;
       submit.textContent = 'Asking';
-      Scene.show('sending', 'field', textBottom());
+      Scene.show('sending', 'field', ...room());
       const { error: message } = await act('register', value);
       submit.disabled = false;
       submit.textContent = 'Ask for access';
       if (message) {
-        Scene.show('idle', 'field', textBottom());
+        Scene.show('idle', 'field', ...room());
         fail(message);
       }
     },
@@ -177,8 +177,8 @@ const screens = {
     actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
   connected: (s) => ['live', 'live', [say(`This laptop is seen in ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
     el('dl', { className: 'speeds' },
-      el('div', {}, el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
-      el('div', {}, el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
+      el('div', { className: 'glass' }, el('canvas', { id: 'down-graph', ariaHidden: 'true' }), el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
+      el('div', { className: 'glass' }, el('canvas', { id: 'up-graph', ariaHidden: 'true' }), el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
     facts(
       ['Response time', 'Measuring', { id: 'ping' }],
       s.warning === 'country' ? ['Location', `Some sites may see ${countryName(s.exitCountry)}`, { className: 'fair' }] : null,
@@ -218,16 +218,20 @@ function render(next) {
   const [mode, colour, top, sheet] = screens[phase](next);
   document.body.dataset.phase = phase;
   $('top').replaceChildren(...top);
-  $('sheet').replaceChildren(...sheet.filter(Boolean));
-  document.querySelectorAll('#top > *, #sheet > :not(form, .facts, .speeds), #sheet form > *, .facts > div, .speeds > div').forEach((node, i) => node.style.setProperty('--i', i));
+  const parts = sheet.filter(Boolean);
+  const tiles = parts.filter((part) => part.className === 'speeds');
+  const rest = parts.filter((part) => part.className !== 'speeds');
+  $('sheet').replaceChildren(...tiles, ...(rest.length ? [el('section', { className: 'pane glass' }, rest)] : []));
+  document.querySelectorAll('#top > *, #sheet .pane > :not(form, .facts), #sheet form > *, .facts > div').forEach((node, i) => node.style.setProperty('--i', i));
   labelRoute();
-  Scene.show(mode, colour, textBottom());
+  Scene.show(mode, colour, ...room());
   if (phase === 'welcome') $('email').focus();
   else if (hadFocus) $('sheet').querySelector('.actions button:not(:disabled)')?.focus();
   tick();
 }
 
-const textBottom = () => $('top').offsetTop + $('top').offsetHeight;
+// The globe goes between the words at the top and the first glass panel.
+const room = () => [$('top').offsetTop + $('top').offsetHeight, $('sheet').offsetTop];
 const labelRoute = () => Scene.label(['You', localTime()], [place()[1], localTime(place()[0])], state.country);
 
 function tick() {
@@ -241,7 +245,7 @@ function tick() {
 
 window.app.onStats((stats) => {
   if (!$('down')) return;
-  Scene.sample(stats.down + stats.up);
+  Scene.sample(stats.down, stats.up);
   $('down').textContent = megabits(stats.down);
   $('up').textContent = megabits(stats.up);
   const [text, className] = quality(stats.ping);

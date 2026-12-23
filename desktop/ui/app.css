@@ -3,45 +3,63 @@
 
 /* Colours come from worknode.live, light and dark. */
 :root {
-  --sheet: #fff; --field: #e7e4f0; --live: #6d4fe0; --trouble: #fbe3e1;
-  --ink: #171528; --muted: #5c5873; --line: #e6e3ef; --accent: #6d4fe0; --accent-hover: #5a3ecb; --on-accent: #fff;
-  --good: #1e7a4c; --fair: #8a5300; --bad: #b3261e; --press: #f1eefb;
+  --field: #e4dff5; --live: #6d4fe0; --trouble: #fbe3e1;
+  --ink: #171528; --muted: #4a4662; --line: rgb(23 21 40 / .11); --accent: #6d4fe0; --accent-hover: #5a3ecb; --on-accent: #fff; --link: #5136bd;
+  --good: #166a40; --fair: #7a4900; --bad: #a81f18; --switch: #8c87a5;
   --field-ink: #171528; --field-accent: #6d4fe0; --live-ink: #fff; --live-accent: #fff; --trouble-ink: #171528; --trouble-accent: #b3261e;
   /* The globe: its sunny side, its night side and the city lights. */
-  --field-day: #faf9ff; --field-night: #bdb4e2; --field-city: #a14e00;
+  --field-day: #faf9ff; --field-night: #b3a8e0; --field-city: #a14e00;
   --live-day: #7c60ec; --live-night: #4027a3; --live-city: #ffd58a;
   --trouble-day: #fff7f6; --trouble-night: #edc1bc; --trouble-city: #9a4a00;
+  /* Two coloured lights drift behind the glass. Without them, glass only looks grey. */
+  --field-warm: #ff9fd0; --field-cool: #7cc4ff; --live-warm: #ff6fcf; --live-cool: #38b6ff; --trouble-warm: #ffb27a; --trouble-cool: #ff8fb0;
+  /* The glass: its tint, the bright rim where light catches it, and its shadow. */
+  --tint-a: rgb(255 255 255 / .76); --tint-b: rgb(255 255 255 / .5); --rim: rgb(255 255 255 / .8); --shine: rgb(255 255 255 / .95); --shade: rgb(58 36 140 / .2); --press: rgb(255 255 255 / .55);
+  --solid: #f6f3fe;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --sheet: #1a1826; --field: #2a2740; --live: #6d4fe0; --trouble: #3b1c22;
-    --ink: #f1effa; --muted: #a6a1c0; --line: #2f2b47; --accent: #7357e8; --accent-hover: #8369f0;
-    --good: #5fd39a; --fair: #f2b95c; --bad: #f58a8a; --press: #252136;
+    --field: #262142; --trouble: #3b1c22;
+    --ink: #f4f2fc; --muted: #c3bedb; --line: rgb(255 255 255 / .12); --accent: #7357e8; --accent-hover: #8369f0; --link: #cdc3ff;
+    --good: #7be3b0; --fair: #ffcf87; --bad: #ffa3a3; --switch: #6f6990;
     --field-ink: #f1effa; --field-accent: #a996ff; --trouble-ink: #f1effa; --trouble-accent: #f58a8a;
     --field-day: #4d4580; --field-night: #1b182c; --field-city: #ffcf87;
     --trouble-day: #66303a; --trouble-night: #260f14; --trouble-city: #ffcf87;
+    --field-warm: #b03fd0; --field-cool: #2f62e8; --trouble-warm: #c2603a; --trouble-cool: #a02a5c;
+    --tint-a: rgb(62 54 104 / .58); --tint-b: rgb(28 23 52 / .5); --rim: rgb(255 255 255 / .16); --shine: rgb(255 255 255 / .3); --shade: rgb(8 5 24 / .45); --press: rgb(255 255 255 / .12);
+    --solid: #2a2545;
   }
+}
+/* Connected is violet in both themes, so its glass is always the dark, tinted kind. */
+body.live {
+  --ink: #fff; --muted: #ddd5ff; --line: rgb(255 255 255 / .16); --accent: #fff; --accent-hover: #ece7ff; --on-accent: #3a2496; --link: #fff;
+  --good: #9af5c8; --fair: #ffdc9c; --bad: #ffc4c4; --switch: rgb(255 255 255 / .3);
+  --tint-a: rgb(74 44 186 / .5); --tint-b: rgb(40 20 124 / .48); --rim: rgb(255 255 255 / .24); --shine: rgb(255 255 255 / .5); --shade: rgb(30 12 100 / .42); --press: rgb(255 255 255 / .16);
+  --solid: #452aa8;
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; }
-body { display: flex; flex-direction: column; background: var(--sheet); color: var(--ink); font: 500 14.5px/1.45 Manrope, sans-serif; user-select: none; }
+body { display: flex; flex-direction: column; background: var(--field); color: var(--ink); font: 500 14.5px/1.45 Manrope, sans-serif; user-select: none; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
 :focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
 
-/* The coloured area is drawn on the canvas: the route map, with the live speed graph as its lower edge. */
-.field { position: relative; flex: none; height: 384px; transition: color .5s .15s; }
-.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.field > :not(canvas) { position: relative; }
-.live .field { color: #fff; }
-.live .field :focus-visible { outline-color: #fff; }
+/* The globe fills the window. Everything else floats above it. */
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; }
+body > :not(canvas, dialog) { position: relative; }
+
+.glass, dialog {
+  background: linear-gradient(155deg, var(--tint-a), var(--tint-b)); border: 1px solid var(--rim); border-radius: 24px;
+  -webkit-backdrop-filter: blur(20px) saturate(1.7); backdrop-filter: blur(20px) saturate(1.7);
+  box-shadow: inset 0 1px 0 var(--shine), inset 1px 0 0 var(--rim), 0 14px 34px var(--shade);
+}
+
 header { height: 40px; display: flex; align-items: center; gap: 16px; padding-left: 24px; font-size: 13px; -webkit-app-region: drag; }
-body:is([data-phase=connected], [data-phase=problem], [data-phase=ready], [data-phase=connecting]) .field { height: 338px; }
 header span { font: 700 14px "Space Grotesk"; letter-spacing: -.02em; }
 header button { -webkit-app-region: no-drag; padding: 6px 0; font-weight: 600; opacity: .85; }
 header button:hover { opacity: 1; text-decoration: underline; text-underline-offset: 4px; }
-#top { padding: 10px 24px 0; }
+#top { padding: 10px 24px 0; transition: color .5s .15s; }
 .say { font: 600 15px/1.35 Manrope; }
 .title { font: 700 35px/1.06 "Space Grotesk"; letter-spacing: -.04em; text-wrap: balance; padding-top: 6px; max-width: 350px; }
 .address { margin: 3px 0 0 -2px; font: 700 var(--size, 50px)/1.08 "Space Grotesk"; letter-spacing: -.015em; user-select: text; white-space: nowrap; }
@@ -51,45 +69,50 @@ header button:hover { opacity: 1; text-decoration: underline; text-underline-off
 .address .roll { display: inline-block; position: relative; }
 .address .was { position: absolute; left: 0; bottom: 100%; }
 
-#sheet { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; padding: 6px 24px 20px; }
-#sheet > p { padding-top: 8px; color: var(--muted); text-wrap: pretty; }
-#sheet > p b { color: var(--ink); }
-#sheet > p + .facts { margin-top: 14px; }
-.speeds { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 4px 0 12px; }
-.speeds dt { color: var(--muted); font-size: 13px; }
-.speeds dd { font: 700 29px/1.1 "Space Grotesk"; letter-spacing: -.04em; font-variant-numeric: tabular-nums; margin: 0; text-align: left; }
+#sheet { margin: auto 14px 14px; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.pane { min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; padding: 8px 18px 16px; }
+.pane > p { padding-top: 8px; color: var(--muted); text-wrap: pretty; }
+.pane > p + .facts { margin-top: 10px; }
+.speeds { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.speeds > div { position: relative; overflow: hidden; padding: 11px 16px 13px; border-radius: 20px; }
+.speeds canvas { position: absolute; inset: auto 0 0; width: 100%; height: 52px; mask-image: linear-gradient(90deg, transparent 38%, #000 82%); }
+.speeds dt, .speeds dd { position: relative; }
+.speeds dt { font-size: 13px; }
+.speeds dd { font: 700 29px/1.1 "Space Grotesk"; letter-spacing: -.04em; text-align: left; }
 .speeds small { font: 600 14px Manrope; letter-spacing: 0; margin-left: 5px; color: var(--muted); }
-.facts > div, dialog dl > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 39px; border-top: 1px solid var(--line); }
+.facts > div, dialog dl > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 39px; }
+.facts > div + div, dialog dl > div + div { border-top: 1px solid var(--line); }
 dt { color: var(--muted); }
 dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .good { color: var(--good); } .fair { color: var(--fair); } .bad { color: var(--bad); }
-.text { padding: 4px 0; font-weight: 700; color: var(--accent); }
-@media (prefers-color-scheme: dark) { .text { color: #b3a6fa; } }
+.text { padding: 4px 0; font-weight: 700; color: var(--link); }
 .text:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .text:disabled { color: var(--muted); cursor: default; }
 .text.danger { color: var(--bad); text-align: left; }
-.actions { margin-top: auto; padding-top: 12px; display: flex; gap: 10px; }
-.actions button { min-height: 50px; padding: 0 18px; border-radius: 14px; font-weight: 700; font-size: 15.5px; transition: background .15s, transform .1s; }
+.actions { padding-top: 12px; display: flex; gap: 10px; }
+.actions button { min-height: 50px; padding: 0 18px; border-radius: 16px; font-weight: 700; font-size: 15.5px; transition: background .2s, transform .1s; }
 .actions button:active:not(:disabled) { transform: scale(.98); }
-.main { flex: 1; background: var(--accent); color: var(--on-accent); }
+.actions > :only-child { flex: 1; }
+.main { flex: 1; background: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / .4), 0 6px 18px var(--shade); }
 .main:hover:not(:disabled) { background: var(--accent-hover); }
-.main:disabled { background: var(--field); color: var(--muted); cursor: default; }
-.other { box-shadow: inset 0 0 0 1.5px var(--line); }
+.main:disabled { background: var(--press); color: var(--muted); box-shadow: none; cursor: default; }
+.other { background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--shine); }
 .other:hover { background: var(--press); }
 
-form { flex: 1; display: flex; flex-direction: column; padding-top: 18px; }
+form { display: flex; flex-direction: column; padding-top: 14px; }
 form label { font-weight: 700; }
-form input { margin-top: 7px; height: 50px; padding: 0 15px; border: 1.5px solid #8c87a5; border-radius: 12px; background: transparent; font-size: 16px; user-select: text; }
+form input { margin-top: 7px; height: 50px; padding: 0 15px; border: 1.5px solid var(--switch); border-radius: 14px; background: var(--press); font-size: 16px; user-select: text; }
 form input:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px rgb(109 79 224 / .22); }
-form input::placeholder { color: var(--muted); opacity: .8; }
+form input::placeholder { color: var(--muted); }
 form input[aria-invalid=true] { border-color: var(--bad); }
 .error { padding-top: 9px !important; color: var(--bad) !important; font-weight: 600; font-size: 13.5px; }
-#update { flex: none; min-height: 42px; background: var(--ink); color: var(--sheet); font-weight: 700; }
+#update { flex: none; margin: 0 14px 14px; min-height: 44px; border-radius: 18px; font-weight: 700; }
+#update:hover { text-decoration: underline; text-underline-offset: 4px; }
 
-dialog { width: 100%; max-width: none; margin: auto 0 0; padding: 22px 24px 20px; border: 0; border-radius: 20px 20px 0 0; color: var(--ink); background: var(--sheet); }
+dialog { width: auto; max-width: none; margin: auto 14px 14px; padding: 20px 20px 18px; border-radius: 26px; color: var(--ink); }
 dialog[open] { display: flex; flex-direction: column; animation: rise .28s cubic-bezier(.2, .8, .2, 1); }
-dialog::backdrop { background: rgb(15 14 23 / .5); }
-@keyframes rise { from { transform: translateY(100%); } }
+dialog::backdrop { background: rgb(20 12 56 / .34); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+@keyframes rise { from { transform: translateY(calc(100% + 14px)); } }
 dialog h2 { font: 700 26px "Space Grotesk"; letter-spacing: -.035em; margin-bottom: 12px; }
 dialog dl { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 dialog dl > div { min-height: 46px; }
@@ -98,13 +121,14 @@ dialog dl > div { min-height: 46px; }
 #failures ul { list-style: none; padding: 0; }
 #failures li { padding-top: 5px; color: var(--muted); overflow-wrap: anywhere; }
 #failures b { color: var(--ink); }
-input[role=switch] { appearance: none; display: block; width: 44px; height: 26px; border-radius: 13px; background: #8c87a5; position: relative; cursor: pointer; transition: background .2s; }
+input[role=switch] { appearance: none; display: block; width: 44px; height: 26px; border-radius: 13px; background: var(--switch); position: relative; cursor: pointer; transition: background .2s; }
 input[role=switch]::after { content: ""; position: absolute; inset: 3px auto auto 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: translate .2s cubic-bezier(.3, 1.4, .6, 1); }
-input[role=switch]:checked { background: var(--accent); }
+input[role=switch]:checked { background: #7357e8; box-shadow: inset 0 0 0 1px var(--rim); }
 input[role=switch]:checked::after { translate: 18px; }
 
 /* Each new screen settles in from below, one line after another. */
-#top > *, #sheet > :not(form, .facts, .speeds), #sheet form > *, .facts > div, .speeds > div { animation: settle .45s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 45ms); }
+#top > *, .pane > :not(form, .facts), .pane form > *, .facts > div { animation: settle .45s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i, 0) * 45ms); }
 @keyframes settle { from { opacity: 0; transform: translateY(14px); } }
-@media (max-height: 640px) { .field { height: 312px; } body:is([data-phase=connected], [data-phase=problem], [data-phase=ready], [data-phase=connecting]) .field { height: 276px; } .facts > div { min-height: 35px; } .actions button { min-height: 46px; } }
+@media (max-height: 640px) { .facts > div { min-height: 34px; } .actions button { min-height: 44px; } }
+@media (prefers-reduced-transparency: reduce) { .glass, dialog { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }

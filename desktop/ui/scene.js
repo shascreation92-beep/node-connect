@@ -1,9 +1,8 @@
-// Draws the coloured area: a globe with the route from this laptop to the UK address.
+// Draws the background of the window: a globe with the route from this laptop to the UK address.
 // What moves means something: day and night follow the real sun, pulses are attempts while
-// connecting and real traffic when connected, and the lower edge is the live speed graph.
+// connecting and real traffic when connected. It also draws the two small live speed graphs.
 const Scene = (() => {
   const SAMPLES = 30; // seconds of speed shown
-  const PEAK = 34;
   const RAD = Math.PI / 180;
   const HERE = [73.05, 33.68];
   const PLACES = {
@@ -39,10 +38,13 @@ const Scene = (() => {
   let changedAt = -1e4;
   let country = 'GB';
   let labels = ['', ''];
-  let clear = 150; // the globe stays below this line, so it never sits behind text
-  let samples = Array(SAMPLES + 2).fill(0);
+  // The globe rests between these two lines: below the words, above the glass.
+  let clear = 150;
+  let floor = 400;
+  const goal = { clear, floor };
+  let samples = { down: Array(SAMPLES + 2).fill(0), up: Array(SAMPLES + 2).fill(0) };
   let sampledAt = 0;
-  let top = 1;
+  const top = { down: 1, up: 1 };
   let speed = 0;
   let pulses = [];
   let nextPulse = 0;
@@ -59,6 +61,8 @@ const Scene = (() => {
   const ease = (t) => 1 - (1 - t) ** 3;
   const limit = (n, a, b) => Math.min(b, Math.max(a, n));
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+  // The same colour, see-through. Fading to plain "transparent" would turn grey on the way.
+  const faded = (colour, part = 0) => `rgb(${rgb(colour).join(' ')} / ${part})`;
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const onGlobe = (lon, lat) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)];
 
@@ -137,8 +141,9 @@ const Scene = (() => {
   };
 
   // Chooses the size and resting position of the globe, so both ends of the route are in view.
-  function plan(width, base) {
-    const key = [width, base, country, Math.round(clear)].join();
+  function plan(width) {
+    const base = floor;
+    const key = [width, country, Math.round(clear), Math.round(base)].join();
     if (layout?.key === key) return layout;
     const a = onGlobe(...HERE);
     const b = onGlobe(...(PLACES[country] || PLACES.GB));
@@ -151,7 +156,7 @@ const Scene = (() => {
     const [ay, by] = [dot(a, rest.up), dot(b, rest.up)];
     const lowest = Math.min(ay, by);
     // Wide enough for the two names, and low enough to stay clear of the text.
-    const radius = limit(Math.min((width - 196) / Math.abs(ax - bx), (base - clear - 112) / Math.abs(ay - by), (base - clear - 88) / (1 - lowest)), 90, 330);
+    const radius = limit(Math.min((width - 196) / Math.abs(ax - bx), (base - clear - 92) / Math.abs(ay - by), (base - clear - 66) / (1 - lowest)), 90, 330);
     // A point on the route, lifted off the ground in the middle.
     const along = (t) => {
       const [u, v] = [Math.sin((1 - t) * apart) / Math.sin(apart), Math.sin(t * apart) / Math.sin(apart)];
@@ -160,27 +165,41 @@ const Scene = (() => {
     };
     layout = {
       key, a, b, lon, lat, radius, along, toward: Math.sign(bx - ax) || 1,
-      cx: width / 2 - ((ax + bx) / 2) * radius, cy: base - 82 + lowest * radius,
+      cx: width / 2 - ((ax + bx) / 2) * radius, cy: base - 60 + lowest * radius,
     };
     return layout;
   }
 
-  function edge(x, width, time) {
-    if (mode !== 'live') return 0;
+  // A soft wave of the last half minute, sliding along behind the number.
+  function drawGraph(name, time) {
+    const graph = document.getElementById(`${name}-graph`);
+    if (!graph) return;
+    const values = samples[name];
+    top[name] += (Math.max(1, ...values) - top[name]) * (still.matches ? 1 : 0.08);
+    const [w, h, ratio] = [graph.clientWidth, graph.clientHeight, devicePixelRatio];
+    Object.assign(graph, { width: w * ratio, height: h * ratio }); // also clears it
+    const brush = graph.getContext('2d');
+    brush.scale(ratio, ratio);
     const slide = still.matches ? 1 : Math.min(1, (time - sampledAt) / 1000);
-    const at = (x / width) * (SAMPLES - 1) + slide;
-    const i = Math.floor(at);
-    const t = at - i;
-    const smooth = t * t * (3 - 2 * t);
-    return PEAK * ((samples[i] || 0) * (1 - smooth) + (samples[i + 1] || 0) * smooth) / top;
-  }
-
-  function field(width, base, time) {
-    pen.beginPath();
-    pen.moveTo(0, 0);
-    pen.lineTo(width, 0);
-    for (let x = width; x >= 0; x -= 2) pen.lineTo(x, base - edge(x, width, time));
-    pen.closePath();
+    const line = [];
+    for (let x = 0; x <= w + 2; x += 2) {
+      const at = (x / w) * (SAMPLES - 1) + slide;
+      const i = Math.floor(at);
+      const t = (at - i) ** 2 * (3 - 2 * (at - i));
+      line.push([x, h - 2 - (h - 6) * ((values[i] || 0) * (1 - t) + (values[i + 1] || 0) * t) / top[name]]);
+    }
+    brush.beginPath();
+    for (const [x, y] of line) brush.lineTo(x, y);
+    brush.strokeStyle = 'rgb(255 255 255 / .55)';
+    brush.lineWidth = 1.5;
+    brush.stroke();
+    brush.lineTo(w + 2, h);
+    brush.lineTo(0, h);
+    const fill = brush.createLinearGradient(0, 0, 0, h);
+    fill.addColorStop(0, 'rgb(255 255 255 / .34)');
+    fill.addColorStop(1, 'rgb(255 255 255 / .04)');
+    brush.fillStyle = fill;
+    brush.fill();
   }
 
   function addPulses(time) {
@@ -211,7 +230,7 @@ const Scene = (() => {
   }
 
   function drawGlobe(width, base, time, gap, tone) {
-    const map = plan(width, base);
+    const map = plan(width);
     const age = still.matches ? 1e5 : time - started;
     const arrival = ease(limit(age / 2300, 0, 1));
     const settle = still.matches ? 1 : 1 - Math.exp(-gap / 700);
@@ -231,12 +250,26 @@ const Scene = (() => {
     const sun = sunlight();
     const day = (p) => limit(dot(p, sun) * 5 + 0.5, 0, 1); // dusk is a soft band
 
+    // Two coloured lights drift slowly. The glass picks them up and blurs them.
+    const drift = still.matches ? 0 : time / 9000;
+    const lamp = (colour, x, y, size, strength) => {
+      const glow = pen.createRadialGradient(x, y, 0, x, y, size);
+      glow.addColorStop(0, colour);
+      glow.addColorStop(0.5, faded(colour, 0.36));
+      glow.addColorStop(1, faded(colour));
+      pen.globalAlpha = strength;
+      pen.fillStyle = glow;
+      disc([x, y], size);
+    };
+    lamp(tone.warm, width * (0.86 + 0.1 * Math.sin(drift)), clear * 0.7 + 30 * Math.cos(drift * 1.3), 210, 0.42);
+    lamp(tone.cool, width * (0.08 + 0.1 * Math.cos(drift * 0.8)), clear + 60, 190, 0.34);
+
     // Air around the globe, breathing slowly.
     const breath = still.matches ? 0.5 : 0.5 + 0.5 * Math.sin(time / 1900);
     const air = pen.createRadialGradient(cx, cy, radius * 0.96, cx, cy, radius * 1.26);
     air.addColorStop(0, tone.accent);
-    air.addColorStop(0.25, `color-mix(in srgb, ${tone.accent} 38%, transparent)`);
-    air.addColorStop(1, 'transparent');
+    air.addColorStop(0.25, faded(tone.accent, 0.38));
+    air.addColorStop(1, faded(tone.accent));
     pen.globalAlpha = (0.2 + breath * 0.09 + (mode === 'sending' ? 0.1 : 0)) * arrival;
     pen.fillStyle = air;
     disc([cx, cy], radius * 1.26);
@@ -252,6 +285,10 @@ const Scene = (() => {
     pen.imageSmoothingQuality = 'high';
     pen.drawImage(paintGround(width, base, cx, cy, radius, { right, up, front }, sun, tone), 0, 0, width, base);
     pen.restore();
+
+    lamp(tone.warm, width * (0.2 + 0.16 * Math.sin(drift * 1.1)), base * 0.86, 230, 0.5);
+    lamp(tone.cool, width * (0.86 + 0.12 * Math.cos(drift * 0.9)), base * 0.74, 220, 0.5);
+    pen.globalAlpha = 1;
 
     // Pulses and the ripples they leave.
     for (const pulse of pulses) pulse.at += pulse.step * gap;
@@ -445,14 +482,14 @@ const Scene = (() => {
     pen.clearRect(0, 0, width, base);
     const gap = Math.min(100, time - last);
     last = time;
-    top += (Math.max(1, ...samples) - top) * (still.matches ? 1 : 0.08);
+    const glide = still.matches ? 1 : 1 - Math.exp(-gap / 260);
+    clear += (goal.clear - clear) * glide;
+    floor += (goal.floor - floor) * glide;
     addPulses(time);
 
-    const tone = (name) => ({ back: css(name), ...Object.fromEntries(['ink', 'accent', 'day', 'night', 'city'].map((part) => [part, css(`${name}-${part}`)])) });
+    const tone = (name) => ({ back: css(name), ...Object.fromEntries(['ink', 'accent', 'day', 'night', 'city', 'warm', 'cool'].map((part) => [part, css(`${name}-${part}`)])) });
     const moved = still.matches ? 1 : limit((time - changedAt) / 900, 0, 1);
     pen.save();
-    field(width, base, time);
-    pen.clip();
     const fill = (colours, step) => {
       pen.globalAlpha = 1;
       pen.fillStyle = colours.back;
@@ -463,11 +500,13 @@ const Scene = (() => {
       // The new colour spreads from the end of the route that changed, globe and all.
       fill(tone(from), 0);
       pen.beginPath();
-      pen.arc(...(mode === 'live' ? ends.b : ends.a), ease(moved) * 620, 0, 7);
+      pen.arc(...(mode === 'live' ? ends.b : ends.a), ease(moved) * 780, 0, 7);
       pen.clip();
     }
     ends = fill(tone(to), gap);
     pen.restore();
+    drawGraph('down', time);
+    drawGraph('up', time);
   }
 
   function loop(time) {
@@ -496,9 +535,10 @@ const Scene = (() => {
       nextPulse = started + 2700;
       wake();
     },
-    show(nextMode, nextColour, textBottom) {
+    show(nextMode, nextColour, textBottom, glassTop) {
       const now = performance.now();
-      clear = textBottom;
+      Object.assign(goal, { clear: textBottom, floor: glassTop });
+      if (!last || now - started < 100) [clear, floor] = [textBottom, glassTop];
       if (nextColour !== to) {
         from = to;
         to = nextColour;
@@ -508,9 +548,9 @@ const Scene = (() => {
         pulses = [];
         nextPulse = Math.max(nextPulse, now + 250);
         if (nextMode === 'live') {
-          samples = Array(SAMPLES + 2).fill(0);
+          samples = { down: Array(SAMPLES + 2).fill(0), up: Array(SAMPLES + 2).fill(0) };
           routeAt = now;
-          const { b } = plan(canvas.clientWidth, canvas.clientHeight);
+          const { b } = plan(canvas.clientWidth);
           for (const wait of [0, 260, 520]) ripples.push({ start: now + wait, from: b, reach: 1.15, life: 2200 });
         }
         mode = nextMode;
@@ -522,9 +562,9 @@ const Scene = (() => {
       country = code;
       wake();
     },
-    sample(mbps) {
-      samples = [...samples.slice(1), Math.max(0, mbps)];
-      speed = mbps;
+    sample(down, up) {
+      samples = { down: [...samples.down.slice(1), Math.max(0, down)], up: [...samples.up.slice(1), Math.max(0, up)] };
+      speed = down + up;
       sampledAt = performance.now();
       wake();
     },
