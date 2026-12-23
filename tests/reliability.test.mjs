@@ -185,7 +185,8 @@ test('through the gateway, laptops browse without ever receiving the proxy passw
   const before = main.seen.length;
   assert.equal(await browse(ali.port), 200);
   assert.ok(main.seen.length > before, 'traffic still leaves through the UK IP');
-  assert.ok(seen.length && !JSON.stringify(seen).includes(LOGIN.password));
+  await until('the next check-in', () => seen.length > 0); // the switch itself can come from one that was already on its way
+  assert.ok(!JSON.stringify(seen).includes(LOGIN.password));
 });
 
 test('off cuts a gateway connection quickly, even if the app does not cooperate', async () => {
