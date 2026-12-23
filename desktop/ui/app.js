@@ -137,29 +137,19 @@ function speedTestButton() {
 }
 const drawSpeedTest = () => $('speed-test')?.replaceWith(speedTestButton());
 
-const LAPTOP_STATUS = { permission: 'Waiting for permission', starting: 'Starting', retrying: 'Reconnecting' };
+// Why the laptop could not switch, and what to do about it.
 const LAPTOP_PROBLEMS = {
-  missing: 'Windows has to give permission again. Turn on Whole laptop and choose Yes.',
-  declined: 'Windows did not give permission. Turn on Whole laptop again and choose Yes.',
-  start: 'Whole laptop could not start. The work browser still works. Tell your admin.',
-  check: 'Whole laptop was turned off, because it did not use the right address. The work browser still works.',
+  missing: 'Windows has to give permission again. Press Connect and choose Yes.',
+  declined: 'Windows did not give permission. Press Connect again and choose Yes.',
+  start: 'This laptop could not switch. Restart it and try again. If it happens again, tell your admin.',
 };
 const laptopClosed = (s) => ['on', 'retrying'].includes(s.laptopState);
-// A row with a switch, for people whose admin allows it.
-function laptopRow(s) {
-  if (!s.laptopAllowed) return null;
-  const busy = LAPTOP_STATUS[s.laptopState];
-  return ['Whole laptop', [busy && el('span', { className: 'fair' }, busy), el('input', {
-    type: 'checkbox', role: 'switch', id: 'laptop', checked: s.laptopWanted || Boolean(busy), disabled: s.laptopState === 'permission', 'aria-label': 'Send the whole laptop through the UK',
-    onchange: (event) => act('laptop', event.target.checked),
-  })], { className: 'switch' }];
-}
-const laptopNote = (s) => s.laptopAllowed && s.laptopProblem && el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem]);
 
 const PROBLEMS = {
   auth: ['Your UK address needs fixing', 'Its sign-in stopped working. Your admin can see this and has to update it.', 'Sign-in rejected'],
   refused: ['Your UK address is not working', 'It is refusing connections. Your admin can see the problem.', 'Refusing'],
   unreachable: ['Lost the UK connection', 'You can leave this open. It reconnects by itself.', 'Not answering'],
+  laptop: ['This laptop could not switch', 'It is still using your normal internet. It tries again by itself.', 'Working'],
   server: ['Can’t reach the server', 'Check your internet. This carries on by itself once you are back online.', 'Not checked'],
 };
 
@@ -175,12 +165,17 @@ const screens = {
   off: (s) => ['idle', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
   no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
   ready: (s) => ['idle', 'field', s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [title('Not connected')], [
-    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], laptopRow(s)),
-    laptopNote(s), actions(button('Connect', 'main', 'connect'))]],
+    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], ['Connect switches', 'Every browser and app']),
+    s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
+      : s.firstTime && note('The first time, Windows asks for permission. Choose Yes.'),
+    actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
-    facts(['Your UK address', s.label || 'Checking'], ['Server', 'Working', { className: 'good' }], ['Connection', 'Checking', { className: 'fair' }]),
+    s.laptopState === 'permission' ? note('Windows is asking for permission. Choose Yes in its window.') : null,
+    facts(
+      ['Your UK address', s.ip ? 'Working' : s.label || 'Checking', { className: s.ip ? 'good' : '' }],
+      ['This laptop', s.laptopState === 'permission' ? 'Waiting for permission' : s.ip ? 'Switching now' : 'Next', { className: s.ip || s.laptopState === 'permission' ? 'fair' : '' }]),
     actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
-  connected: (s) => ['live', 'live', [say(s.laptopState === 'on' ? `Your whole laptop is seen in ${countryName(s.country)}` : `Work sites see ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
+  connected: (s) => ['live', 'live', [say(`This laptop is seen in ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
     el('dl', { className: 'speeds' },
       el('div', {}, el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
       el('div', {}, el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
@@ -189,15 +184,15 @@ const screens = {
       s.warning === 'country' ? ['Location', `Some sites may see ${countryName(s.exitCountry)}`, { className: 'fair' }] : null,
       s.offline ? ['Server', 'Not answering, retrying', { className: 'fair' }] : null,
       ['Connected', '0 sec', { id: 'session' }],
-      s.laptopAllowed && s.laptopProblem ? null : ['Top speed', speedTestButton()], // makes room for the message
-      laptopRow(s)),
-    laptopNote(s), actions(button('Open work browser', 'main', 'browser'), button('Disconnect', 'other', 'disconnect'))]],
+      s.laptopState === 'retrying' ? ['This laptop', 'Paused, reconnecting', { className: 'fair' }] : null,
+      ['Top speed', speedTestButton()]),
+    actions(button('Disconnect', 'other', 'disconnect'))]],
   problem: (s) => {
     const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
     return ['broken', 'trouble', [title(heading)], [note(text), facts(
       ['Server', s.problem === 'server' ? 'Not answering' : 'Working', { className: s.problem === 'server' ? 'bad' : 'good' }],
-      ['UK address', status, { className: s.problem === 'server' ? '' : 'bad' }],
-      [laptopClosed(s) ? 'This laptop' : 'Work browser', 'Paused, your address is hidden'], ['Next try', 'Now', { id: 'next-try' }]),
+      ['UK address', status, { className: { server: '', laptop: 'good' }[s.problem] ?? 'bad' }],
+      ['This laptop', laptopClosed(s) ? 'Paused, your address is hidden' : 'On your normal internet'], ['Next try', 'Now', { id: 'next-try' }]),
     actions(button(laptopClosed(s) ? 'Use my normal internet' : 'Stop trying', 'other', 'disconnect'))]];
   },
   unconfigured: () => ['idle', 'field', [title('This copy is not set up')], [note('Ask your admin for the latest download link.')]],
@@ -215,7 +210,7 @@ function render(next) {
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.laptopAllowed, next.laptopWanted, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
@@ -223,7 +218,7 @@ function render(next) {
   const [mode, colour, top, sheet] = screens[phase](next);
   document.body.dataset.phase = phase;
   $('top').replaceChildren(...top);
-  $('sheet').replaceChildren(...sheet);
+  $('sheet').replaceChildren(...sheet.filter(Boolean));
   document.querySelectorAll('#top > *, #sheet > :not(form, .facts, .speeds), #sheet form > *, .facts > div, .speeds > div').forEach((node, i) => node.style.setProperty('--i', i));
   labelRoute();
   Scene.show(mode, colour, textBottom());

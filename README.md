@@ -1,6 +1,6 @@
 # Node Connect
 
-Gives each team member a UK IP in a separate work browser, controlled from one admin panel.
+Gives each team member's laptop a UK IP, controlled from one admin panel.
 
 - `server/` is the admin panel and API. It runs on Cloudflare's free plan.
 - `desktop/` is the Windows app.
@@ -50,7 +50,7 @@ Turn on alerts under **Settings** on each phone that should get them. On iPhone,
 
 ## Whole laptop
 
-Normally only the work browser uses the UK IP. To send every browser and app on someone's laptop through it, open the person in the panel, turn on **Whole laptop** and save. A switch then appears in their app. The first time, Windows asks for permission, so they need an admin password if they are not an admin on that laptop.
+**Connect** sends every browser and app on the laptop through the UK IP, personal accounts included. **Disconnect** gives the normal internet back. The first time, Windows asks for permission, so people need an admin password if they are not an admin on that laptop.
 
 - **Calls:** proxies carry no call traffic, so WhatsApp, Zoom and similar calls may be poor or fail. Everything that is not normal web traffic is blocked instead of sent from the real address.
 - **If the UK connection is lost,** the whole laptop is paused until it is back or the person chooses **Use my normal internet**.
@@ -73,7 +73,7 @@ With a gateway, laptops connect to your server and only that server knows the pr
 - **If the server cannot be reached for 10 minutes, laptops disconnect.** Otherwise someone could block the server to avoid being turned off.
 - **Free plan:** about 100 people connected 10 hours a day fits within 100,000 requests a day. If you pass the limit, laptops disconnect until 00:00 UTC.
 - **The speed test uses about 4 MB** of proxy data each time.
-- **Only the work browser uses the UK IP** unless **Whole laptop** is on.
+- **Everything shares one IP.** Updates, video and personal apps use its speed and data too, so fewer people fit on one IP than with a browser alone.
 
 ## Run the tests
 

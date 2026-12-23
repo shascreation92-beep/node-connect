@@ -189,7 +189,6 @@ function personDialog(user) {
     intro: user.email,
     fields: [
       switchRow('enabled', user.enabled, 'Access'),
-      switchRow('wholeLaptop', user.wholeLaptop, 'Whole laptop', 'Lets them send every browser and app through this IP, not only the work browser. Needs app version 1.2.0. Uses more data.'),
       field('Name', el('input', { name: 'name', value: user.name, required: true, maxLength: 80 })),
       field('IP', ipSelect(user.proxyId)),
       field('Laptops allowed', el('input', { name: 'deviceLimit', type: 'number', min: 1, max: 10, value: user.deviceLimit, required: true })),
@@ -203,7 +202,7 @@ function personDialog(user) {
     submit: 'Save',
     async save(values) {
       await api('PATCH', `users/${user.id}`, {
-        name: values.get('name'), proxyId: values.get('proxyId'), deviceLimit: Number(values.get('deviceLimit')), enabled: values.has('enabled'), wholeLaptop: values.has('wholeLaptop'),
+        name: values.get('name'), proxyId: values.get('proxyId'), deviceLimit: Number(values.get('deviceLimit')), enabled: values.has('enabled'),
       });
       return 'Saved. Their app updates within a minute';
     },

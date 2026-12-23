@@ -1,13 +1,15 @@
-// Sends the whole laptop through the relay, not only the work browser.
+// Sends the whole laptop through the relay, every browser and app.
 // The work is done by a Windows service, because only a program with admin rights may do it.
 // Installing it asks for that permission once.
 const { EventEmitter } = require('node:events');
 const { execFile } = require('node:child_process');
 const net = require('node:net');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 
 const ENGINE = 2; // keep equal to engineVersion in engine/main.go
 const PIPE = '\\\\.\\pipe\\node-connect-engine';
+const INSTALLED = path.join(process.env.ProgramW6432 || process.env.ProgramFiles || '', 'Node Connect Engine', 'node-connect-engine.exe');
 const TIMES = { connect: 5000, start: 45_000, retry: 2000 };
 
 class Laptop extends EventEmitter {
@@ -22,10 +24,10 @@ class Laptop extends EventEmitter {
   state = 'off';
   problem = '';
 
-  constructor({ folder = '', checkUrl, pipe = PIPE, times = {}, run = execFile }) {
+  constructor({ folder = '', checkUrl, pipe = PIPE, times = {}, run = execFile, isInstalled = () => existsSync(INSTALLED) }) {
     super();
     this.program = path.join(folder, 'node-connect-engine.exe');
-    Object.assign(this, { checkUrl, pipe, run, times: { ...TIMES, ...times } });
+    Object.assign(this, { checkUrl, pipe, run, isInstalled, times: { ...TIMES, ...times } });
   }
 
   #set(state, problem = '') {
@@ -126,17 +128,29 @@ class Laptop extends EventEmitter {
     }
   }
 
-  // Is the service there, and new enough?
-  ready() {
-    if (this.#pipe) return Promise.resolve(true);
+  // Is the service there, and new enough? It is away for a moment after each use, so ask again
+  // before deciding, or people would see the permission window for nothing.
+  async ready() {
+    if (this.#pipe) return true;
+    const giveUpAt = Date.now() + this.times.connect;
+    while (this.isInstalled()) {
+      const engine = await this.#greeting();
+      if (engine) return engine === ENGINE;
+      if (Date.now() > giveUpAt) return false;
+      await new Promise((resolve) => { setTimeout(resolve, 150); });
+    }
+    return false;
+  }
+
+  #greeting() {
     return new Promise((resolve) => {
       const pipe = net.connect(this.pipe);
-      const done = (answer) => { pipe.destroy(); resolve(answer); };
-      pipe.setTimeout(this.times.connect, () => done(false));
-      pipe.on('error', () => done(false));
-      pipe.on('close', () => done(false));
+      const done = (engine) => { pipe.destroy(); resolve(engine); };
+      pipe.setTimeout(this.times.connect, () => done(0));
+      pipe.on('error', () => done(0));
+      pipe.on('close', () => done(0));
       pipe.once('data', (text) => {
-        try { done(JSON.parse(String(text).split('\n')[0]).engine === ENGINE); } catch { done(false); }
+        try { done(JSON.parse(String(text).split('\n')[0]).engine || 0); } catch { done(0); }
       });
     });
   }

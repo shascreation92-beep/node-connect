@@ -151,7 +151,7 @@ const Scene = (() => {
     const [ay, by] = [dot(a, rest.up), dot(b, rest.up)];
     const lowest = Math.min(ay, by);
     // Wide enough for the two names, and low enough to stay clear of the text.
-    const radius = limit(Math.min((width - 196) / Math.abs(ax - bx), (base - clear - 96) / Math.abs(ay - by)), 90, 330);
+    const radius = limit(Math.min((width - 196) / Math.abs(ax - bx), (base - clear - 112) / Math.abs(ay - by), (base - clear - 88) / (1 - lowest)), 90, 330);
     // A point on the route, lifted off the ground in the middle.
     const along = (t) => {
       const [u, v] = [Math.sin((1 - t) * apart) / Math.sin(apart), Math.sin(t * apart) / Math.sin(apart)];
@@ -160,7 +160,7 @@ const Scene = (() => {
     };
     layout = {
       key, a, b, lon, lat, radius, along, toward: Math.sign(bx - ax) || 1,
-      cx: width / 2 - ((ax + bx) / 2) * radius, cy: base - 66 + lowest * radius,
+      cx: width / 2 - ((ax + bx) / 2) * radius, cy: base - 82 + lowest * radius,
     };
     return layout;
   }

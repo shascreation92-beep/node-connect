@@ -2,7 +2,7 @@
   "name": "node-connect",
   "productName": "Node Connect",
   "version": "1.0.0",
-  "description": "Gives each team member a safe work browser with a UK IP",
+  "description": "Gives each team member's laptop a UK IP",
   "author": "Vrankly",
   "private": true,
   "main": "src/main.js",

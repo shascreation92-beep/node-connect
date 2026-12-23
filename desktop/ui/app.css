@@ -63,7 +63,6 @@ header button:hover { opacity: 1; text-decoration: underline; text-underline-off
 dt { color: var(--muted); }
 dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .good { color: var(--good); } .fair { color: var(--fair); } .bad { color: var(--bad); }
-dd.switch { display: flex; align-items: center; gap: 10px; }
 .text { padding: 4px 0; font-weight: 700; color: var(--accent); }
 @media (prefers-color-scheme: dark) { .text { color: #b3a6fa; } }
 .text:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }

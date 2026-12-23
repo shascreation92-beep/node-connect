@@ -3,7 +3,6 @@ const { autoUpdater } = require('electron-updater');
 const os = require('node:os');
 const path = require('node:path');
 const { createApi } = require('./api');
-const { openBrowser } = require('./browser');
 const { Controller } = require('./controller');
 const { Forwarder } = require('./forwarder');
 const { Laptop } = require('./laptop');
@@ -18,7 +17,6 @@ const icon = path.join(__dirname, '..', 'build', 'icon.png');
 let window = null;
 let tray = null;
 let controller = null;
-let port = 0;
 let quitting = false;
 let update = '';
 let meter = null;
@@ -39,7 +37,6 @@ const state = () => ({
   version: app.getVersion(),
   update,
   openAtLogin: app.getLoginItemSettings().openAtLogin,
-  laptopAllowed: controller.view.laptopAllowed && Boolean(controller.laptop),
 });
 
 function showWindow() {
@@ -91,14 +88,12 @@ function refresh() {
   tray.setToolTip(connected ? 'Node Connect: connected' : 'Node Connect: not connected');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show Node Connect', click: showWindow },
-    { label: 'Open work browser', enabled: connected, click: () => openBrowser(profile(), port).catch(showWindow) },
-    { label: 'Disconnect', enabled: connected, click: () => controller.disconnect() },
+    connected || controller.view.phase === 'problem' ? { label: 'Disconnect', click: () => controller.disconnect() }
+      : { label: 'Connect', enabled: controller.view.phase === 'ready', click: () => controller.connect() },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
 }
-
-const profile = () => path.join(app.getPath('userData'), 'work-browser');
 
 const notify = (title, body) => {
   if (window?.isFocused() || !Notification.isSupported()) return;
@@ -112,11 +107,6 @@ const actions = {
   register: (email) => controller.register(String(email)),
   connect: () => { controller.connect(); },
   disconnect: () => { controller.disconnect(); },
-  browser: async () => {
-    if (controller.view.phase !== 'connected') throw new Error('Connect first, then open the work browser.');
-    await openBrowser(profile(), port);
-  },
-  laptop: (on) => controller.useLaptop(on === true),
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
   failures: () => forwarder.failures(),
@@ -143,7 +133,7 @@ function watchForUpdates() {
 async function start() {
   const store = createStore(path.join(app.getPath('userData'), 'settings.json'), vault);
   forwarder = new Forwarder();
-  port = await forwarder.listen(store.get('port'));
+  const port = await forwarder.listen(store.get('port'));
   if (port !== store.get('port')) store.set({ port });
 
   const api = createApi(apiUrl, () => store.get('gateway'));
@@ -156,7 +146,7 @@ async function start() {
   let lastPhase = controller.view.phase;
   controller.on('change', (view) => {
     if (view.phase !== lastPhase) {
-      if (lastPhase === 'connected' && view.phase === 'problem') notify('UK connection lost', view.laptopWanted ? 'The internet on this laptop is paused. Reconnecting now.' : 'The work browser is paused. Reconnecting now.');
+      if (lastPhase === 'connected' && view.phase === 'problem') notify('UK connection lost', 'The internet on this laptop is paused. Reconnecting now.');
       if (lastPhase === 'connected' && view.phase === 'off') notify('Access turned off', 'Your admin turned off your UK access.');
       lastPhase = view.phase;
     }

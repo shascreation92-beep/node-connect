@@ -1,4 +1,4 @@
-// A small relay on this laptop. The work browser talks to it, and it talks to the UK proxy.
+// A small relay on this laptop. Windows sends the laptop's traffic to it, and it talks to the UK proxy.
 // It adds the proxy sign-in itself, so nobody ever sees a proxy password box.
 const http = require('node:http');
 const net = require('node:net');
@@ -9,7 +9,7 @@ const HOP_HEADERS = ['proxy-connection', 'proxy-authorization', 'connection', 'k
 
 const PAUSED_PAGE = `<!doctype html><meta charset="utf-8"><title>Not connected</title>
 <style>body{font:17px/1.5 system-ui;margin:18vh auto;max-width:26rem;padding:0 1.5rem;color:#171528;background:#f5f3fa}h1{font-size:1.7rem;margin:0 0 .5rem}</style>
-<h1>This browser is paused</h1><p>Open Node Connect and press Connect. Pages load again as soon as you are connected.</p>`;
+<h1>This laptop is paused</h1><p>Open Node Connect and press Connect. Pages load again as soon as you are connected.</p>`;
 
 class Forwarder {
   #server = null;
@@ -27,7 +27,7 @@ class Forwarder {
   }
 
   // The relay stays on this port even when disconnected, and refuses everything.
-  // That is what stops the work browser from falling back to the normal internet.
+  // That is what stops the laptop from falling back to the normal internet.
   async listen(preferredPort = 0) {
     this.#server = http.createServer((req, res) => this.#page(req, res));
     this.#server.on('connect', (req, socket, head) => this.#tunnel(req, socket, head));

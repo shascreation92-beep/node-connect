@@ -57,7 +57,7 @@ export async function state(request, env) {
   if ((await getSettings(env, 'public_url')).public_url !== origin) await setSetting(env, 'public_url', origin).run();
 
   const [users, devices, proxies] = await env.DB.batch([
-    env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, whole_laptop AS wholeLaptop, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
+    env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
     env.DB.prepare(
       `SELECT id, user_id AS userId, email, name, code, status, app_version AS version, connected, exit_ip AS exitIp,
               exit_country AS exitCountry, problem, usage_month AS usageMonth, bytes_up AS up, bytes_down AS down,
@@ -137,10 +137,6 @@ export async function updateUser(request, env, id) {
     next.enabled = input.enabled ? 1 : 0;
     if (next.enabled !== user.enabled) notes.push(`Turned ${next.enabled ? 'on' : 'off'} ${next.name}`);
   }
-  if ('wholeLaptop' in input) {
-    next.whole_laptop = input.wholeLaptop ? 1 : 0;
-    if (next.whole_laptop !== user.whole_laptop) notes.push(`${next.whole_laptop ? 'Allowed' : 'Stopped'} whole laptop for ${next.name}`);
-  }
   if ('proxyId' in input && (input.proxyId || null) !== user.proxy_id) {
     const proxy = await proxyWithSeat(env, input.proxyId || null, id);
     next.proxy_id = proxy?.id ?? null;
@@ -150,8 +146,8 @@ export async function updateUser(request, env, id) {
   if (next.name !== user.name) notes.push(`Renamed ${user.name} to ${next.name}`);
 
   await env.DB.batch([
-    env.DB.prepare('UPDATE users SET name = ?, enabled = ?, proxy_id = ?, device_limit = ?, whole_laptop = ? WHERE id = ?')
-      .bind(next.name, next.enabled, next.proxy_id, next.device_limit, next.whole_laptop, id),
+    env.DB.prepare('UPDATE users SET name = ?, enabled = ?, proxy_id = ?, device_limit = ? WHERE id = ?')
+      .bind(next.name, next.enabled, next.proxy_id, next.device_limit, id),
     ...notes.map((n) => log(env, n)),
   ]);
   return json({ ok: true });

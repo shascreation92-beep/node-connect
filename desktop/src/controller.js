@@ -26,6 +26,7 @@ class Controller extends EventEmitter {
   #waitingSince = 0;
   #failures = 0;
   #errorCheckAt = 0;
+  #asking = false; // the Windows permission window is open
 
   constructor({ api, forwarder, laptop, relayPort, store, deviceName, version, times = {}, now = Date.now }) {
     super();
@@ -35,7 +36,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopAllowed: false, laptopWanted: store.get('laptop') === true, laptopState: 'off', laptopProblem: '',
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false,
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -62,39 +63,47 @@ class Controller extends EventEmitter {
 
   // ---- Whole laptop ----
 
-  async useLaptop(on) {
-    if (on && !this.view.laptopAllowed) throw new Error('Ask your admin to allow this for you.');
-    this.#wantLaptop(false);
-    this.laptop.turnOff();
-    this.#set({ laptopProblem: '' });
-    if (!on) return;
-    this.#set({ laptopState: 'permission' });
-    const ready = await this.laptop.ready() || await this.laptop.install();
-    if (this.view.laptopState !== 'permission') return; // changed meanwhile, or permission was not given
-    this.#wantLaptop(ready);
-    this.#set({ laptopState: 'off' });
-  }
-
-  #wantLaptop(on) {
-    this.store.set({ laptop: on });
-    this.view.laptopWanted = on;
+  // On other systems, where developers run the app, there is only the relay.
+  #laptopUp() {
+    return !this.laptop || ['on', 'retrying'].includes(this.laptop.state);
   }
 
   #laptopChanged() {
     const { state, problem } = this.laptop;
-    if (state === 'failed') this.#wantLaptop(false);
     Object.assign(this.view, { laptopState: state, laptopProblem: problem });
-    this.emit('change', this.view);
+    if (state === 'on' && this.view.phase === 'connecting' && this.view.ip) {
+      this.#set({ phase: 'connected', connectedAt: this.now() });
+      this.#soon(); // tell the admin panel straight away
+    } else if (state === 'failed' && (this.wanted || this.#asking)) {
+      this.#laptopFailed(problem);
+    } else {
+      this.emit('change', this.view);
+    }
+  }
+
+  #laptopFailed(problem) {
+    this.#asking = false;
+    this.#stopTraffic();
+    if (problem === 'check') {
+      // Usually a slow moment on the line, so try again.
+      this.#set({ phase: 'problem', problem: 'laptop' });
+      this.#schedule(this.#retryDelay());
+      return;
+    }
+    // Trying again needs the person at the keyboard.
+    this.wanted = false;
+    this.store.set({ wanted: false });
+    this.#set({ phase: 'ready', problem: '', warning: '' });
   }
 
   // Starts once the UK connection is proven, and then stays on through any trouble, so the
   // laptop's own address never slips out. Only a decision, by the user or the admin, ends it.
   #syncLaptop() {
     if (!this.laptop || this.#closed) return;
-    const { phase, laptopAllowed, laptopWanted } = this.view;
-    if (!laptopAllowed || !laptopWanted || !['starting', 'connecting', 'connected', 'problem'].includes(phase)) {
+    const { phase, ip } = this.view;
+    if (!this.wanted || !['starting', 'connecting', 'connected', 'problem'].includes(phase)) {
       if (!['off', 'failed'].includes(this.laptop.state)) this.laptop.turnOff();
-    } else if (phase === 'connected') {
+    } else if (ip && phase !== 'problem') {
       const names = [new URL(this.api.ipUrl).hostname, this.#proxy?.host, this.store.get('gateway')?.host];
       const direct = [...new Set(names.filter((name) => name && !net.isIP(name)))];
       this.laptop.turnOn({ port: this.relayPort, direct }, (seen) => seen.ip === this.view.ip
@@ -123,16 +132,29 @@ class Controller extends EventEmitter {
     this.#schedule(this.times.waiting);
   }
 
-  connect() {
+  // Everything on the laptop uses the UK address. That needs Windows permission, the first time only.
+  async connect() {
+    if (this.#asking) return undefined;
+    this.#set({ phase: 'connecting', problem: '', warning: '', laptopProblem: '' });
+    if (this.laptop) {
+      this.#asking = true;
+      if (!await this.laptop.ready() && this.#asking) {
+        this.#set({ laptopState: 'permission' });
+        await this.laptop.install(); // a refusal ends the asking, in #laptopFailed
+      }
+      if (!this.#asking || this.#closed) return undefined;
+      this.#asking = false;
+      Object.assign(this.view, { laptopState: this.laptop.state, firstTime: false });
+    }
     this.wanted = true;
     this.store.set({ wanted: true });
     this.#verifiedAt = 0;
     this.#failures = 0;
-    this.#set({ phase: 'connecting', problem: '', warning: '' });
     return this.#soon();
   }
 
   disconnect() {
+    this.#asking = false;
     this.wanted = false;
     this.store.set({ wanted: false });
     this.#stopTraffic();
@@ -148,6 +170,7 @@ class Controller extends EventEmitter {
 
   #forget() {
     clearTimeout(this.#timer);
+    this.#asking = false;
     this.wanted = false;
     this.#stopTraffic();
     this.#proxy = null;
@@ -225,7 +248,6 @@ class Controller extends EventEmitter {
     if (this.view.offline) this.#failures = 0;
     this.view.offline = false;
     if (reply.name) this.view.name = reply.name;
-    this.view.laptopAllowed = reply.wholeLaptop === true;
     return this.#apply(reply);
   }
 
@@ -243,6 +265,7 @@ class Controller extends EventEmitter {
 
   async #apply(reply) {
     if (reply.status !== 'on') {
+      this.#asking = false;
       const phase = { pending: 'waiting', rejected: 'declined', off: 'off', no_ip: 'no_ip' }[reply.status] || 'off';
       this.#stopTraffic();
       this.#proxy = null;
@@ -266,7 +289,7 @@ class Controller extends EventEmitter {
 
     if (!this.wanted) {
       if (!this.view.ownIp) this.#findOwnIp();
-      this.#set({ phase: 'ready', problem: '', warning: '' });
+      if (!this.#asking) this.#set({ phase: 'ready', problem: '', warning: '' });
       return this.times.checkIn;
     }
     if (this.#verifiedAt && this.now() - this.#verifiedAt < this.times.verify) {
@@ -276,32 +299,33 @@ class Controller extends EventEmitter {
     return this.#verify();
   }
 
-  // "Connected" is only shown after a real page has loaded through the proxy.
+  // "Connected" is only shown after a real page has loaded through the proxy, and the laptop uses it.
   async #verify() {
     const proxy = this.#proxy;
+    const lastProblem = this.view.problem;
     const switching = this.view.phase !== 'connected' || !this.view.ip;
-    if (switching) this.#set({ phase: 'connecting' });
+    if (switching) this.#set({ phase: 'connecting', problem: '' });
     try {
       const seen = await this.forwarder.lookThrough(this.api.ipUrl, proxy);
       if (!this.wanted || this.#proxy !== proxy || this.#closed) return this.times.checkIn;
       if (switching || this.activeProxy !== proxy) this.forwarder.use(proxy);
       this.activeProxy = proxy;
       this.#failures = 0;
-      const firstTime = this.view.phase !== 'connected';
+      const news = this.view.phase !== 'connected' && this.#laptopUp();
       this.#verifiedAt = this.now();
       this.#set({
-        phase: 'connected',
+        phase: this.#laptopUp() ? 'connected' : 'connecting',
         ip: seen.ip,
         exitCountry: seen.country,
-        connectedAt: this.view.connectedAt || this.now(),
+        connectedAt: this.#laptopUp() ? this.view.connectedAt || this.now() : 0,
         problem: '',
         warning: seen.country && seen.country !== this.view.country ? 'country' : '',
       });
-      if (firstTime) this.#again = true; // tell the admin panel straight away
+      if (news) this.#again = true; // tell the admin panel straight away
       return this.times.checkIn;
     } catch (error) {
       if (!this.wanted || this.#closed) return this.times.checkIn;
-      const news = this.view.problem !== error.code;
+      const news = lastProblem !== error.code;
       this.#stopTraffic();
       this.activeProxy = null;
       this.#set({ phase: 'problem', problem: error.code || 'unreachable' });
