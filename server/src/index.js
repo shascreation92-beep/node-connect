@@ -2,9 +2,10 @@ import * as admin from './admin.js';
 import * as alerts from './alerts.js';
 import * as device from './device.js';
 import * as gateway from './gateway.js';
-import { runChecks } from './health.js';
+import { runChecks, testSites } from './health.js';
 import { HttpError, json } from './http.js';
 import { bumpVersion } from './settings.js';
+import * as websites from './websites.js';
 
 const routes = [
   ['POST', /^\/api\/device\/register$/, device.register],
@@ -34,6 +35,14 @@ const adminRoutes = [
   ['PATCH', /^\/api\/admin\/proxies\/([\w-]+)$/, admin.updateProxy],
   ['DELETE', /^\/api\/admin\/proxies\/([\w-]+)$/, (req, env, id) => admin.deleteProxy(env, id)],
   ['POST', /^\/api\/admin\/proxies\/([\w-]+)\/move$/, admin.moveEveryone],
+  ['POST', /^\/api\/admin\/proxies\/([\w-]+)\/test$/, (req, env, id) => testSites(env, id)],
+  ['GET', /^\/api\/admin\/usage$/, websites.usage],
+  ['PUT', /^\/api\/admin\/work-sites$/, websites.setWorkSites],
+  ['GET', /^\/api\/admin\/websites$/, websites.history],
+  ['PATCH', /^\/api\/admin\/websites$/, websites.setRecording],
+  ['DELETE', /^\/api\/admin\/websites$/, (req, env) => websites.clearHistory(env)],
+  ['POST', /^\/api\/admin\/blocks$/, websites.block],
+  ['DELETE', /^\/api\/admin\/blocks$/, websites.unblock],
 ];
 
 function match(table, method, path) {

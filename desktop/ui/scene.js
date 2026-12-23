@@ -165,7 +165,9 @@ const Scene = (() => {
     };
     layout = {
       key, a, b, lon, lat, radius, along, toward: Math.sign(bx - ax) || 1,
-      cx: width / 2 - ((ax + bx) / 2) * radius, cy: base - 60 + lowest * radius,
+      cx: width / 2 - ((ax + bx) / 2) * radius, 
+      // With little room, the globe sinks behind the glass instead of rising into the words.
+      cy: Math.max(base - 60 + lowest * radius, clear + 10 + radius),
     };
     return layout;
   }

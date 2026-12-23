@@ -5,6 +5,7 @@ const net = require('node:net');
 const MINUTE = 60_000;
 const DEFAULT_TIMES = {
   checkIn: MINUTE, // how fast "Off" in the admin panel reaches this laptop
+  report: 10 * MINUTE, // websites and data used, kept together to spare the server
   waiting: 20_000, // while waiting for approval
   waitingSlow: MINUTE,
   waitingFastFor: 10 * MINUTE,
@@ -26,6 +27,10 @@ class Controller extends EventEmitter {
   #waitingSince = 0;
   #failures = 0;
   #errorCheckAt = 0;
+  #blockRev = '';
+  #reportedAt = 0;
+  #checkedAt = 0;
+  #day = { up: 0, down: 0, peak: 0 }; // used since the last report
   #asking = false; // the Windows permission window is open
 
   constructor({ api, forwarder, laptop, relayPort, store, deviceName, version, times = {}, now = Date.now }) {
@@ -36,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false,
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false,
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -59,6 +64,15 @@ class Controller extends EventEmitter {
     clearTimeout(this.#timer);
     this.laptop?.turnOff();
     this.forwarder.stop();
+  }
+
+  // Called when the app quits, so the last websites and data used still arrive.
+  async leave() {
+    const token = this.store.get('token');
+    const report = token && this.#makeReport(this.forwarder.usage(), this.#day.peak);
+    if (!report) return;
+    const limit = new Promise((resolve) => { setTimeout(resolve, 2000).unref(); });
+    await Promise.race([limit, this.api.checkIn(token, { connected: false, version: this.version, report, ...this.forwarder.usage() }).catch(() => {})]);
   }
 
   // ---- Whole laptop ----
@@ -175,7 +189,9 @@ class Controller extends EventEmitter {
     this.#stopTraffic();
     this.#proxy = null;
     this.#rev = '';
-    this.store.set({ token: '', code: '', wanted: false, gateway: null });
+    this.forwarder.sites.take();
+    this.#blockRev = '';
+    this.store.set({ token: '', code: '', wanted: false, gateway: null, toldRecorded: false });
     this.#set({ phase: 'welcome', name: '', label: '', code: '', problem: '', warning: '', offline: false });
   }
 
@@ -221,6 +237,9 @@ class Controller extends EventEmitter {
     const token = this.store.get('token');
     if (!token || this.#closed) return this.times.checkIn;
     const usage = this.forwarder.usage();
+    const seconds = Math.max(10, (this.now() - this.#checkedAt) / 1000);
+    const peak = this.#checkedAt ? Math.max(this.#day.peak, ((usage.up + usage.down) * 8) / seconds) : 0;
+    const report = this.now() - this.#reportedAt >= this.times.report || !this.wanted ? this.#makeReport(usage, peak) : null;
     let reply;
     try {
       reply = await this.api.checkIn(token, {
@@ -230,9 +249,12 @@ class Controller extends EventEmitter {
         exitIp: this.view.ip,
         exitCountry: this.view.exitCountry || '',
         problem: this.view.problem || this.view.warning,
+        blockRev: this.#blockRev,
+        ...(report && { report }),
         ...usage,
       });
     } catch (error) {
+      if (report) this.forwarder.sites.restore(report.sites);
       if (this.store.get('token') !== token) return this.times.checkIn;
       if (error.status === 401) {
         this.#forget();
@@ -244,11 +266,37 @@ class Controller extends EventEmitter {
     if (this.store.get('token') !== token || this.#closed) return this.times.checkIn;
 
     this.forwarder.clearUsage(usage);
+    this.#checkedAt = this.now();
+    if (report) this.#reportedAt = this.now();
+    this.#day = report ? { up: 0, down: 0, peak: 0 } : { up: this.#day.up + usage.up, down: this.#day.down + usage.down, peak };
     this.#lastAnswer = this.now();
     if (this.view.offline) this.#failures = 0;
     this.view.offline = false;
     if (reply.name) this.view.name = reply.name;
     return this.#apply(reply);
+  }
+
+  // Nothing to tell means no report.
+  #makeReport(usage, peak) {
+    const [up, down] = [this.#day.up + usage.up, this.#day.down + usage.down];
+    const sites = this.forwarder.sites.take();
+    if (!up && !down && !Object.keys(sites).length) return null;
+    const date = new Date(this.now());
+    const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    return { day, up, down, peak: Math.round(peak), sites };
+  }
+
+  // The app always shows when website names are recorded. People should never have to guess.
+  #applyRules(reply) {
+    if (reply.blocks) {
+      this.forwarder.setBlocks(reply.blocks);
+      this.#blockRev = reply.blockRev;
+    }
+    const recorded = reply.record === true;
+    this.forwarder.recording = recorded;
+    this.view.recorded = recorded;
+    if (recorded && !this.store.get('toldRecorded')) this.emit('recorded');
+    if (recorded !== (this.store.get('toldRecorded') === true)) this.store.set({ toldRecorded: recorded });
   }
 
   #serverSilent() {
@@ -276,6 +324,7 @@ class Controller extends EventEmitter {
       return fast ? this.times.waiting : this.times.waitingSlow;
     }
 
+    this.#applyRules(reply);
     const wasWaiting = this.view.phase === 'waiting';
     Object.assign(this.view, { label: reply.label, country: reply.country });
     if ('gateway' in reply) this.store.set({ gateway: reply.gateway }); // kept as the backup address

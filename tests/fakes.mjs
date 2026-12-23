@@ -10,27 +10,32 @@ function trackSockets(server) {
   return server;
 }
 
-export async function httpProxy({ username, password }) {
+// Names ending in .test lead to this computer. names maps host:port to a local port.
+const local = (host) => (host.endsWith('.test') ? '127.0.0.1' : host);
+
+export async function httpProxy({ username, password }, names = {}) {
   const seen = [];
+  const refuse = new Set();
   let expected = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
   const server = trackSockets(http.createServer((req, res) => {
     if (req.headers['proxy-authorization'] !== expected) return res.writeHead(407).end();
     seen.push(req.url);
     const url = new URL(req.url);
     const { 'proxy-authorization': _, ...headers } = req.headers;
-    const out = http.request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    const out = http.request({ host: local(url.hostname), port: url.port, path: url.pathname + url.search, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
     out.on('error', () => res.writeHead(502).end());
     req.pipe(out);
   }));
   server.on('connect', (req, socket) => {
     if (req.headers['proxy-authorization'] !== expected) return socket.end('HTTP/1.1 407 Auth\r\n\r\n');
     seen.push(req.url);
+    if (refuse.has(req.url)) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     const [host, port] = req.url.split(':');
-    const out = net.connect(port, host, () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); socket.pipe(out).pipe(socket); });
+    const out = net.connect(names[req.url] || port, names[req.url] ? '127.0.0.1' : local(host), () => { socket.write('HTTP/1.1 200 OK\r\n\r\n'); socket.pipe(out).pipe(socket); });
     out.on('error', () => socket.destroy());
     socket.on('close', () => out.destroy());
   });
-  return { port: await listen(server), seen, stop: server.stop, setPassword: (p) => { expected = `Basic ${Buffer.from(`${username}:${p}`).toString('base64')}`; } };
+  return { port: await listen(server), seen, refuse, stop: server.stop, setPassword: (p) => { expected = `Basic ${Buffer.from(`${username}:${p}`).toString('base64')}`; } };
 }
 
 export async function socksProxy({ username, password }) {

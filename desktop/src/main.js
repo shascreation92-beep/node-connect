@@ -95,8 +95,8 @@ function refresh() {
   ]));
 }
 
-const notify = (title, body) => {
-  if (window?.isFocused() || !Notification.isSupported()) return;
+const notify = (title, body, always = false) => {
+  if ((window?.isFocused() && !always) || !Notification.isSupported()) return;
   const note = new Notification({ title, body, icon });
   note.on('click', showWindow);
   note.show();
@@ -132,7 +132,16 @@ function watchForUpdates() {
 
 async function start() {
   const store = createStore(path.join(app.getPath('userData'), 'settings.json'), vault);
-  forwarder = new Forwarder();
+  const told = new Map();
+  forwarder = new Forwarder({
+    internal: [new URL(apiUrl || 'http://localhost').hostname],
+    // Pages often load pieces of other sites, so one message an hour for each is enough.
+    onBlocked: (site) => {
+      if (Date.now() - (told.get(site) || 0) < 3_600_000) return;
+      told.set(site, Date.now());
+      notify(`${site} is blocked`, 'Your admin blocked this website. Ask them if you need it for work.');
+    },
+  });
   const port = await forwarder.listen(store.get('port'));
   if (port !== store.get('port')) store.set({ port });
 
@@ -158,6 +167,7 @@ async function start() {
     window.webContents.send('stats', await meter.read());
   }, 1000);
   nativeTheme.on('updated', refresh);
+  controller.on('recorded', () => notify('Your admin can see website names', 'While you are connected, your admin can see which websites this laptop opens. Disconnect for personal use.', true));
   controller.on('approved', () => notify('You are approved', 'Open Node Connect and press Connect.'));
 
   ipcMain.handle('do', async (event, action, value) => {
@@ -184,7 +194,16 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.setAppUserModelId('live.worknode.nodeconnect');
   app.on('second-instance', () => { if (controller) showWindow(); });
-  app.on('before-quit', () => { quitting = true; controller?.close(); });
+  let left = false;
+  app.on('before-quit', (event) => {
+    quitting = true;
+    if (left || !controller) return;
+    event.preventDefault();
+    left = true;
+    const saying = controller.leave();
+    controller.close(); // the normal internet is back at once
+    saying.finally(() => app.quit());
+  });
   app.on('window-all-closed', () => {});
   app.whenReady().then(start).catch((error) => {
     console.error(error);

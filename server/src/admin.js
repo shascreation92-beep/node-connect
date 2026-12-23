@@ -61,12 +61,12 @@ export async function state(request, env) {
     env.DB.prepare(
       `SELECT id, user_id AS userId, email, name, code, status, app_version AS version, connected, exit_ip AS exitIp,
               exit_country AS exitCountry, problem, usage_month AS usageMonth, bytes_up AS up, bytes_down AS down,
-              last_seen AS lastSeen, created_at AS createdAt
+              last_seen AS lastSeen, speed, created_at AS createdAt
          FROM devices WHERE status != 'rejected' ORDER BY created_at`,
     ),
     env.DB.prepare(
       `SELECT id, label, protocol, host, port, username, password_enc != '' AS hasPassword, country,
-              max_users AS maxUsers, enabled, is_backup AS isBackup, health, latency, seen_country AS seenCountry, checked_at AS checkedAt, expires_on AS expiresOn, created_at AS createdAt
+              max_users AS maxUsers, enabled, is_backup AS isBackup, health, latency, seen_country AS seenCountry, checked_at AS checkedAt, site_test AS siteTest, expires_on AS expiresOn, created_at AS createdAt
          FROM proxies ORDER BY created_at, label`,
     ),
   ]);
@@ -157,6 +157,8 @@ export async function deleteUser(env, id) {
   const user = await find(env, 'users', id, 'person');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM devices WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM days WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM blocks WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
     log(env, `Deleted ${user.name} (${user.email})`),
   ]);
@@ -240,9 +242,10 @@ export async function updateProxy(request, env, id) {
     env.DB.prepare(
       `UPDATE proxies SET label = ?, protocol = ?, host = ?, port = ?, username = ?, password_enc = ?, country = ?,
          max_users = ?, expires_on = ?, is_backup = ?, enabled = ?, rev = rev + ?,
-         fails = CASE WHEN ? THEN 0 ELSE fails END, health = CASE WHEN ? THEN 'new' ELSE health END, checked_at = CASE WHEN ? THEN 0 ELSE checked_at END
+         fails = CASE WHEN ? THEN 0 ELSE fails END, health = CASE WHEN ? THEN 'new' ELSE health END, checked_at = CASE WHEN ? THEN 0 ELSE checked_at END,
+         site_test = CASE WHEN ? THEN NULL ELSE site_test END
        WHERE id = ?`,
-    ).bind(p.label, p.protocol, p.host, p.port, p.username, passwordEnc, p.country, p.maxUsers, p.expiresOn, p.isBackup, enabled, reconnect ? 1 : 0, reconnect ? 1 : 0, reconnect ? 1 : 0, reconnect ? 1 : 0, id),
+    ).bind(p.label, p.protocol, p.host, p.port, p.username, passwordEnc, p.country, p.maxUsers, p.expiresOn, p.isBackup, enabled, ...Array(5).fill(reconnect ? 1 : 0), id),
     log(env, enabled !== old.enabled ? `Turned ${enabled ? 'on' : 'off'} ${p.label}` : `Updated ${p.label}${secret ? ' with a new password' : ''}`),
   ]);
   return json({ ok: true });

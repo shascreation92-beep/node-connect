@@ -4,12 +4,16 @@ const http = require('node:http');
 const net = require('node:net');
 const tls = require('node:tls');
 const { CONNECT_TIMEOUT, ProxyError, authHeader, openTunnel, splitTarget } = require('./tunnel');
+const { SiteLog, matchBlock, nameInHello } = require('./sites');
 
+const ACCEPTED = 'HTTP/1.1 200 Connection Established\r\n\r\n';
 const HOP_HEADERS = ['proxy-connection', 'proxy-authorization', 'connection', 'keep-alive', 'te', 'trailer', 'upgrade'];
 
-const PAUSED_PAGE = `<!doctype html><meta charset="utf-8"><title>Not connected</title>
+const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
 <style>body{font:17px/1.5 system-ui;margin:18vh auto;max-width:26rem;padding:0 1.5rem;color:#171528;background:#f5f3fa}h1{font-size:1.7rem;margin:0 0 .5rem}</style>
-<h1>This laptop is paused</h1><p>Open Node Connect and press Connect. Pages load again as soon as you are connected.</p>`;
+<h1>${title}</h1><p>${text}</p>`;
+const PAUSED_PAGE = page('This laptop is paused', 'Open Node Connect and press Connect. Pages load again as soon as you are connected.');
+const BLOCKED_PAGE = page('Your admin blocked this website', 'If you need it for work, ask your admin to allow it.');
 
 class Forwarder {
   #server = null;
@@ -20,10 +24,16 @@ class Forwarder {
   #totalUp = 0;
   #totalDown = 0;
   #failed = new Map();
+  #open = new Map(); // each open connection and its website
+  #blocks = new Set();
 
-  constructor({ onProxyError = () => {}, pingTarget = { host: 'one.one.one.one', port: 80 } } = {}) {
+  constructor({ onProxyError = () => {}, onBlocked = () => {}, internal = [], pingTarget = { host: 'one.one.one.one', port: 80 } } = {}) {
     this.onProxyError = onProxyError;
+    this.onBlocked = onBlocked;
     this.pingTarget = pingTarget;
+    this.internal = new Set(['1.1.1.1', ...internal]);
+    this.sites = new SiteLog();
+    this.recording = false; // only after the server says so, and then the app shows it
   }
 
   // The relay stays on this port even when disconnected, and refuses everything.
@@ -201,6 +211,50 @@ class Forwarder {
     this.#sockets.clear();
   }
 
+  // ---- Websites ----
+
+  setBlocks(sites) {
+    this.#blocks = new Set(sites);
+    for (const [client, host] of this.#open) if (this.#blockOf(host)) client.destroy();
+  }
+
+  // Our own server and the tunnel's own lookups are neither recorded nor blocked.
+  #blockOf(host) {
+    return this.internal.has(host) ? '' : matchBlock(this.#blocks, host);
+  }
+
+  #refuseBlocked(host) {
+    const site = this.#blockOf(host);
+    if (!site) return false;
+    this.#noteFailure(host, new Error('Blocked by your admin.'));
+    this.onBlocked(site);
+    return true;
+  }
+
+  // Programs that look names up themselves only give an address. The first bytes hold the name.
+  #readName(client, head) {
+    return new Promise((resolve) => {
+      let data = head;
+      let timer = null;
+      const finish = (name) => {
+        clearTimeout(timer);
+        client.off('data', more).off('close', gone);
+        client.pause();
+        resolve({ name, data });
+      };
+      const look = () => {
+        const name = data.length ? nameInHello(data) : null;
+        if (name !== null || data.length > 16_384) finish(name || '');
+      };
+      const more = (chunk) => { data = Buffer.concat([data, chunk]); look(); };
+      const gone = () => finish('');
+      timer = setTimeout(() => finish(''), 1000);
+      client.on('data', more).on('close', gone);
+      client.resume();
+      look();
+    });
+  }
+
   async #tunnel(req, client, head) {
     const proxy = this.#proxy;
     const target = splitTarget(req.url);
@@ -208,29 +262,48 @@ class Forwarder {
       client.end('HTTP/1.1 503 Paused\r\nConnection: close\r\n\r\n');
       return;
     }
+    let host = target.host.toLowerCase();
+    let first = head;
+    let answered = false;
+    if (net.isIP(host) && target.port === 443 && !this.internal.has(host)) {
+      client.write(ACCEPTED);
+      answered = true;
+      const { name, data } = await this.#readName(client, head);
+      first = data;
+      if (name) host = name.toLowerCase();
+    }
+    if (this.#refuseBlocked(host)) {
+      if (answered) client.destroy();
+      else client.end('HTTP/1.1 403 Blocked\r\nConnection: close\r\n\r\n');
+      return;
+    }
     try {
       const upstream = await this.#reach(proxy, target.host, target.port);
-      this.#failed.delete(target.host);
-      if (this.#proxy !== proxy || client.destroyed) {
+      this.#failed.delete(host);
+      if (this.#proxy !== proxy || client.destroyed || this.#blockOf(host)) {
         upstream.destroy();
         client.destroy();
         return;
       }
       this.#track(upstream);
-      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (head.length) { this.#count(head.length, 0); upstream.write(head); }
-      client.on('data', (chunk) => { this.#count(chunk.length, 0); });
-      upstream.on('data', (chunk) => { this.#count(0, chunk.length); });
+      this.#open.set(client, host);
+      const log = (bytes, opens) => { if (this.recording && !this.internal.has(host)) this.sites.add(host, bytes, opens); };
+      log(0, 1);
+      if (!answered) client.write(ACCEPTED);
+      if (first.length) { this.#count(first.length, 0); log(first.length); upstream.write(first); }
+      client.on('data', (chunk) => { this.#count(chunk.length, 0); log(chunk.length); });
+      upstream.on('data', (chunk) => { this.#count(0, chunk.length); log(chunk.length); });
       client.pipe(upstream);
       upstream.pipe(client);
-      client.on('close', () => upstream.destroy());
+      client.on('close', () => { this.#open.delete(client); upstream.destroy(); });
       upstream.on('close', () => client.destroy());
     } catch (error) {
       if (this.#proxy === proxy) {
-        this.#noteFailure(target.host, error);
+        this.#noteFailure(host, error);
         this.onProxyError(error);
       }
-      if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      if (answered) client.destroy();
+      else if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
     }
   }
 
@@ -247,6 +320,12 @@ class Forwarder {
       res.writeHead(400, { connection: 'close' }).end();
       return;
     }
+    if (this.#refuseBlocked(target.hostname)) {
+      res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
+      res.end(BLOCKED_PAGE);
+      return;
+    }
+    if (this.recording && !this.internal.has(target.hostname)) this.sites.add(target.hostname, 0, 1);
     const headers = { ...req.headers };
     for (const name of HOP_HEADERS) delete headers[name];
     headers.connection = 'close';

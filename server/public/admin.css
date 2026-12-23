@@ -125,6 +125,22 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
 .copy .hint { grid-column: 1 / -1; margin: 0; }
 .copy code { font: 500 13.5px/1.5 ui-monospace, Consolas, monospace; background: var(--raised); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
 .copy + p { margin-top: 20px; }
+.panels.after { margin-top: 34px; }
+.note { margin-bottom: 18px; color: var(--muted); max-width: 80ch; } .note b { color: var(--fair); }
+.tools { flex-wrap: wrap; } .tools select { width: auto; max-width: 190px; } .tools input[type=search] { width: 200px; }
+.team.sites .name { overflow-wrap: anywhere; }
+.check { display: flex; align-items: center; gap: 9px; font-weight: 600; cursor: pointer; } .check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.ip-head { display: flex; align-items: baseline; gap: 14px; } .ip-head > :last-child { margin-left: auto; } .ip-head .hint { margin: 0; }
+.panel .wait { color: var(--fair); } .panel .grey { color: var(--muted); }
+.numbers { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 12px; margin-top: 16px; }
+.numbers dt { color: var(--muted); font-size: 13px; } .numbers dd { margin: 0; font: 700 21px/1.2 "Space Grotesk"; letter-spacing: -.03em; }
+.bars, .tests ul { list-style: none; padding: 0; }
+.bars { margin-top: 18px; }
+.bars li { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.bars i { grid-column: 1 / -1; height: 6px; min-width: 3px; border-radius: 3px; background: var(--accent); }
+.bars small { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.tests { margin-top: 6px; padding-top: 13px; border-top: 1px solid var(--line); }
+.tests ul { margin-top: 6px; } .tests li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
 .log { list-style: none; padding: 4px 22px; background: var(--surface); border-radius: 16px; }
 .log li { display: grid; grid-template-columns: 150px 1fr; padding: 11px 0; }
 .log li + li { border-top: 1px solid var(--line); }
@@ -148,7 +164,7 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
   .shell { padding: 0 14px 60px; }
   h1 { font-size: 33px; }
   .top { gap: 18px; height: 62px; margin-bottom: 22px; } .top b { margin-right: 0; font-size: 16px; }
-  .tools, .tools input { width: 100%; }
+  .tools, .tools input[type=search] { width: 100%; } .tools select { flex: 1; } .numbers { grid-template-columns: 1fr 1fr; }
   .team .wide-only { display: none; }
   .sub { display: block; font: 500 13.5px/1.4 Manrope; letter-spacing: 0; color: var(--muted); }
   .waiting, .waiting tbody { display: block; } .waiting caption { display: block; padding: 14px 18px 0; } .waiting tr { display: grid; grid-template-columns: auto 1fr; } .waiting tr td { overflow-wrap: anywhere; } .waiting .code { padding-left: 18px; padding-right: 18px; width: auto; } .waiting td:last-child { grid-column: 1 / -1; text-align: left; padding: 0 18px 16px; border: 0 !important; }

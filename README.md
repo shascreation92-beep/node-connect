@@ -61,6 +61,14 @@ Turn on alerts under **Settings** on each phone that should get them. On iPhone,
 
 It uses [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), unchanged and with its license included in the app folder. `engine/build.sh` pins the exact version. Every release is first tested on a real Windows computer for ways around it.
 
+## Websites, blocking and usage
+
+- **Websites** lists the sites each person opened while connected, by name only: never pages, searches, messages or passwords. It is kept for 14 days. You can turn it off or delete it there.
+- **Tell your team in writing first.** Connect covers personal browsing too, and local rules may require it. The app always shows people when names are recorded. That notice cannot be turned off separately.
+- **Block** a site for one person or everyone. It covers every address inside it, closes open pages within about a minute, and works only while Node Connect is connected. After someone disconnects, their normal internet has no blocks.
+- **IPs** shows the speed and data of each IP and person, and tests your work websites through each IP.
+- History and usage arrive about every 10 minutes. Both need app version 1.5.0.
+
 ## Gateway (optional, needs its own small server)
 
 With a gateway, laptops connect to your server and only that server knows the proxy passwords. It also gives laptops a second way to reach the panel. Use a new Ubuntu server that hosts nothing else, and ask the host whether a private staff gateway is allowed. In the panel, open **Settings**, choose **Set up the gateway** and follow the steps. Run the same command again later to update it.

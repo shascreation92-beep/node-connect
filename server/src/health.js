@@ -2,7 +2,9 @@
 import { connect } from 'cloudflare:sockets';
 import { alertPhones } from './alerts.js';
 import { decrypt } from './crypto.js';
+import { HttpError, json } from './http.js';
 import { bumpVersion, getSettings, logEntry, setSetting } from './settings.js';
+import { forgetOldDays } from './websites.js';
 
 const PER_RUN = 8;
 const AT_ONCE = 4; // each run may hold 6 open connections
@@ -14,7 +16,8 @@ const GATEWAY_SILENT = 3 * 60_000;
 const enc = new TextEncoder();
 const dec = new TextDecoder('latin1');
 
-async function talk(socket, proxy, target) {
+// Reads exact amounts from a socket.
+function streams(socket) {
   const writer = socket.writable.getWriter();
   const reader = socket.readable.getReader();
   let buffer = new Uint8Array(0);
@@ -37,68 +40,128 @@ async function talk(socket, proxy, target) {
     for (;;) {
       const end = dec.decode(buffer).indexOf('\r\n\r\n');
       if (end >= 0) return dec.decode(await take(end + 4));
-      if (buffer.length > 16_384 || !await more()) throw new Error('unexpected reply');
+      if (buffer.length > 65_536 || !await more()) throw new Error('unexpected reply');
     }
   };
+  const rest = async (size) => {
+    while (buffer.length < size && await more());
+    return dec.decode(buffer);
+  };
+  const send = (data) => writer.write(typeof data === 'string' ? enc.encode(data) : new Uint8Array(data));
+  const release = () => { writer.releaseLock(); reader.releaseLock(); };
+  return { send, take, head, rest, release };
+}
 
-  const port = Number(target.port) || 80;
+// Asks the proxy to connect to a website.
+async function reach(io, proxy, host, port) {
   if (proxy.protocol === 'socks5') {
     const signIn = Boolean(proxy.username || proxy.password);
-    await writer.write(new Uint8Array([5, 1, signIn ? 2 : 0]));
-    const [version, method] = await take(2);
+    await io.send([5, 1, signIn ? 2 : 0]);
+    const [version, method] = await io.take(2);
     if (version !== 5 || method === 0xff) throw new Error('sign-in refused');
     if (method === 2) {
       const [user, pass] = [proxy.username, proxy.password].map((v) => enc.encode(v));
-      await writer.write(new Uint8Array([1, user.length, ...user, pass.length, ...pass]));
-      if ((await take(2))[1] !== 0) throw new Error('sign-in refused');
+      await io.send([1, user.length, ...user, pass.length, ...pass]);
+      if ((await io.take(2))[1] !== 0) throw new Error('sign-in refused');
     }
-    const name = enc.encode(target.hostname);
-    await writer.write(new Uint8Array([5, 1, 0, 3, name.length, ...name, port >> 8, port & 255]));
-    const reply = await take(4);
+    const name = enc.encode(host);
+    await io.send([5, 1, 0, 3, name.length, ...name, port >> 8, port & 255]);
+    const reply = await io.take(4);
     if (reply[1] !== 0) throw new Error('connection refused');
-    await take((reply[3] === 1 ? 4 : reply[3] === 4 ? 16 : (await take(1))[0]) + 2);
-  } else {
-    const signIn = proxy.username || proxy.password
-      ? `Proxy-Authorization: Basic ${btoa(String.fromCharCode(...enc.encode(`${proxy.username}:${proxy.password}`)))}\r\n` : '';
-    await writer.write(enc.encode(`CONNECT ${target.hostname}:${port} HTTP/1.1\r\nHost: ${target.hostname}:${port}\r\n${signIn}\r\n`));
-    const status = Number((await head()).split(' ')[1]);
-    if (status === 407) throw new Error('sign-in refused');
-    if (!(status >= 200 && status < 300)) throw new Error('connection refused');
+    await io.take((reply[3] === 1 ? 4 : reply[3] === 4 ? 16 : (await io.take(1))[0]) + 2);
+    return;
   }
+  const signIn = proxy.username || proxy.password
+    ? `Proxy-Authorization: Basic ${btoa(String.fromCharCode(...enc.encode(`${proxy.username}:${proxy.password}`)))}\r\n` : '';
+  await io.send(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${signIn}\r\n`);
+  const status = Number((await io.head()).split(' ')[1]);
+  if (status === 407) throw new Error('sign-in refused');
+  if (!(status >= 200 && status < 300)) throw new Error('connection refused');
+}
 
-  await writer.write(enc.encode(`GET /api/ip HTTP/1.1\r\nHost: ${target.host}\r\nConnection: close\r\n\r\n`));
-  const status = Number((await head()).split(' ')[1]);
+async function talk(socket, proxy, target) {
+  const io = streams(socket);
+  await reach(io, proxy, target.hostname, Number(target.port) || 80);
+  await io.send(`GET /api/ip HTTP/1.1\r\nHost: ${target.host}\r\nConnection: close\r\n\r\n`);
+  const status = Number((await io.head()).split(' ')[1]);
   if (!status) throw new Error('unexpected reply');
   if (status !== 200) return {}; // the IP works; only its country stays unknown
-  while (buffer.length < 2000 && await more());
   try {
-    return JSON.parse(dec.decode(buffer).match(/\{[^}]*\}/)[0]);
+    return JSON.parse((await io.rest(2000)).match(/\{[^}]*\}/)[0]);
   } catch {
     return {};
   }
 }
+
+const withinLimit = (work, timer) => Promise.race([work, new Promise((_, reject) => {
+  timer.id = setTimeout(() => reject(new Error('no answer')), TIME_LIMIT);
+})]);
 
 async function tryProxy(env, row, publicUrl) {
   const target = new URL(publicUrl);
   if (target.protocol === 'https:') target.port = '';
   const started = Date.now();
   let socket;
-  let timer;
+  const timer = {};
   try {
     const proxy = { ...row, password: await decrypt(env.APP_SECRET, row.password_enc) };
     socket = connect({ hostname: row.host, port: row.port });
     socket.closed.catch(() => {}); // a failure is reported by the read or write that hits it
-    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), TIME_LIMIT); });
-    const seen = await Promise.race([talk(socket, proxy, target), limit]);
+    const seen = await withinLimit(talk(socket, proxy, target), timer);
     const latency = Date.now() - started;
     const wrongCountry = seen.country && /^[A-Z]{2}$/.test(seen.country) && seen.country !== row.country;
     return { health: wrongCountry ? 'country' : latency > SLOW ? 'slow' : 'ok', latency, country: seen.country || null };
   } catch (error) {
     return { health: 'down', reason: error.message };
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer.id);
     socket?.close().catch(() => {});
   }
+}
+
+// Opens the front page of one website through an IP, over a normal secure connection.
+// open: it answered. turned-away: the website refused. seller: the proxy refused. silent: no answer.
+async function trySite(proxy, site) {
+  const started = Date.now();
+  const timer = {};
+  let socket;
+  let step = 'seller';
+  try {
+    socket = connect({ hostname: proxy.host, port: proxy.port }, { secureTransport: 'starttls' });
+    socket.closed.catch(() => {});
+    const status = await withinLimit((async () => {
+      const plain = streams(socket);
+      await reach(plain, proxy, site, 443);
+      step = 'silent';
+      plain.release();
+      const secure = socket.startTls({ expectedServerHostname: site });
+      secure.closed.catch(() => {});
+      const io = streams(secure);
+      await io.send(`GET / HTTP/1.1\r\nHost: ${site}\r\nUser-Agent: Mozilla/5.0 (compatible; NodeConnectTest/1.0)\r\nAccept: text/html\r\nAccept-Language: en-GB,en\r\nConnection: close\r\n\r\n`);
+      return Number((await io.head()).split(' ')[1]);
+    })(), timer);
+    const result = [401, 403, 429, 451, 503].includes(status) ? 'turned-away' : status ? 'open' : 'silent';
+    return { site, result, status, ms: Date.now() - started };
+  } catch (error) {
+    return { site, result: step === 'seller' && /refused/.test(error.message) ? 'seller' : 'silent', ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer.id);
+    socket?.close().catch(() => {});
+  }
+}
+
+export async function testSites(env, id) {
+  const row = await env.DB.prepare('SELECT * FROM proxies WHERE id = ?').bind(id).first();
+  if (!row) throw new HttpError(404, 'That IP no longer exists.');
+  const { work_sites: saved } = await getSettings(env, 'work_sites');
+  const sites = saved ? JSON.parse(saved) : [];
+  if (!sites.length) throw new HttpError(400, 'Add your work websites first.');
+  const proxy = { ...row, password: await decrypt(env.APP_SECRET, row.password_enc) };
+  const results = [];
+  for (let i = 0; i < sites.length; i += 5) results.push(...await Promise.all(sites.slice(i, i + 5).map((site) => trySite(proxy, site))));
+  const test = { at: Date.now(), results };
+  await env.DB.prepare('UPDATE proxies SET site_test = ? WHERE id = ?').bind(JSON.stringify(test), id).run();
+  return json(test);
 }
 
 const plural = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
@@ -180,6 +243,7 @@ async function checkGateway(env) {
 }
 
 export async function runChecks(env) {
+  await forgetOldDays(env).run();
   await checkGateway(env);
   const { public_url: publicUrl } = await getSettings(env, 'public_url');
   if (!publicUrl) return; // set the first time the admin opens the panel

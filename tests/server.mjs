@@ -10,9 +10,9 @@ const root = join(import.meta.dirname, '..', 'server');
 const bin = join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 export const ADMIN_KEY = 'test-admin-key-for-this-run';
 
-export async function startServer(fixedPort) {
+export async function startServer(fixedPort, extraEnv = {}) {
   const data = mkdtempSync(join(tmpdir(), 'vc-test-'));
-  const env = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' };
+  const env = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', ...extraEnv };
   const migrate = spawnSync(process.execPath, [bin, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', data], { cwd: root, env, encoding: 'utf8' });
   if (migrate.status) throw new Error(migrate.stdout + migrate.stderr);
   const probe = createServer();

@@ -4,7 +4,7 @@ const COUNTRIES = { GB: 'United Kingdom', US: 'United States', CA: 'Canada', AU:
 const PROBLEMS = {
   auth: 'Proxy sign-in rejected', refused: 'Proxy is refusing connections', unreachable: 'Proxy is not responding', country: 'Sites may see the wrong country',
 };
-const PAGES = { team: 'Team', activity: 'Activity', settings: 'Settings' };
+const PAGES = { team: 'Team', ips: 'IPs', websites: 'Websites', activity: 'Activity', settings: 'Settings' };
 const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/shascreation92-beep/node-connect/main/gateway/install.sh -o install.sh && sudo bash install.sh';
 
 const root = document.getElementById('root');
@@ -16,6 +16,9 @@ let search = '';
 let timer = null;
 let logEntries = null;
 let extras = null;
+let usage = null;
+let web = null; // the website history on screen
+const view = { user: '', days: 1, find: '', background: false };
 let lastStatus = new Map();
 
 function el(tag, props, ...children) {
@@ -23,7 +26,7 @@ function el(tag, props, ...children) {
   for (const [key, value] of Object.entries(props || {})) {
     if (value === undefined || value === null) continue;
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (key in node && key !== 'list') node[key] = value;
+      else if (key in node && key !== 'list') node[key] = value;
     else node.setAttribute(key, value);
   }
   node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
@@ -374,7 +377,8 @@ function personRow(user) {
     el('td', { className: `wide-only ${kind}` }, label),
     el('td', { className: 'wide-only' }, ago(seen)),
     el('td', { className: 'wide-only' }, size(usageOf(user))),
-    el('td', { className: 'ends' }, el('button', { className: 'link', 'aria-label': `Edit ${user.name}`, onclick: () => personDialog(user) }, 'Edit'), accessSwitch(user)));
+    el('td', { className: 'ends' }, el('button', { className: 'link', 'aria-label': `Websites of ${user.name}`, onclick: () => { Object.assign(view, { user: user.id, find: '' }); web = null; go('websites'); } }, 'Websites'),
+      el('button', { className: 'link', 'aria-label': `Edit ${user.name}`, onclick: () => personDialog(user) }, 'Edit'), accessSwitch(user)));
 }
 
 function group(title, facts, buttons, people) {
@@ -428,8 +432,173 @@ function teamPage() {
 function activityPage() {
   if (!logEntries) return [el('h1', {}, 'Activity')];
   const when = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  return [el('div', { className: 'head' }, el('div', {}, el('h1', {}, 'Activity'), el('p', {}, 'The last 200 admin changes. Websites people visit are never recorded.'))),
+  return [el('div', { className: 'head' }, el('div', {}, el('h1', {}, 'Activity'), el('p', {}, 'The last 200 admin changes.'))),
     logEntries.length ? el('ul', { className: 'log' }, logEntries.map((a) => el('li', {}, el('time', {}, when.format(a.at)), el('span', {}, a.text)))) : el('p', {}, 'Nothing has changed yet.')];
+}
+
+// ---- IPs: how much each is used, and which work websites open through it ----
+const localDay = () => new Intl.DateTimeFormat('en-CA').format(new Date());
+const speedText = (bits) => (bits < 50_000 ? '0 Mbps' : `${(bits / 1e6).toFixed(bits < 1e7 ? 1 : 0)} Mbps`);
+const speedNow = (user) => laptopsOf(user).filter((d) => isFresh(d) && d.connected).reduce((sum, d) => sum + d.speed, 0);
+const usedBy = (user) => usage?.people.find((p) => p.userId === user.id) || { today: 0, week: 0, peak: 0 };
+const total = (people, pick) => people.reduce((sum, u) => sum + pick(u), 0);
+const RESULTS = {
+  open: ['live', 'Opens'], 'turned-away': ['wait', 'Turned the test away'], seller: ['trouble', 'Refused by the seller'], silent: ['trouble', 'No answer'],
+};
+
+const testIp = async (proxy) => { proxy.siteTest = JSON.stringify(await api('POST', `proxies/${proxy.id}/test`, {})); };
+
+async function testEveryIp(event) {
+  const button = event.target;
+  button.disabled = true;
+  const list = data.proxies.filter((p) => p.enabled);
+  try {
+    for (const [i, proxy] of list.entries()) {
+      button.textContent = `Testing ${i + 1} of ${list.length}`;
+      await testIp(proxy);
+    }
+    toast('All IPs tested');
+  } catch (problem) { toast(problem.message); }
+  await refresh().catch(() => {});
+  draw();
+}
+
+const workSitesDialog = () => form({
+  title: 'Work websites', intro: 'Add the websites your team needs most. Each IP can then be tested against them.',
+  fields: [field('Websites', el('textarea', { name: 'sites', spellcheck: false, placeholder: 'example.com', value: usage.workSites.join('\n') }), { wide: true, hint: 'One on each line, up to 10' })],
+  submit: 'Save',
+  async save(values) {
+    await api('PUT', 'work-sites', { sites: values.get('sites').split('\n').map((l) => l.trim()).filter(Boolean) });
+    return 'Saved. Test your IPs next';
+  },
+});
+
+function ipCard(proxy) {
+  const people = peopleOn(proxy).sort((a, b) => usedBy(b).today - usedBy(a).today);
+  const [kind, health] = healthOf(proxy);
+  const most = Math.max(1, ...people.map((u) => usedBy(u).today));
+  const test = proxy.siteTest && JSON.parse(proxy.siteTest);
+  return el('section', { className: 'panel ip' },
+    el('div', { className: 'ip-head' }, el('h2', {}, proxy.label), el('b', { className: kind }, health)),
+    el('dl', { className: 'numbers' }, [
+      ['Now', speedText(total(people, speedNow))], ['Today', size(total(people, (u) => usedBy(u).today))],
+      ['Last 7 days', size(total(people, (u) => usedBy(u).week))], ['People', proxy.isBackup ? 'Backup' : `${people.length} of ${proxy.maxUsers}`],
+    ].map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
+    people.length ? el('ul', { className: 'bars' }, people.map((u) => {
+      const used = usedBy(u);
+      const bar = el('i', {});
+      bar.style.width = `${(used.today / most) * 100}%`;
+      return el('li', {}, el('b', {}, u.name), el('span', {}, `${size(used.today)} today`), bar,
+        el('small', {}, `${speedText(speedNow(u))} now, busiest minute ${speedText(used.peak)}, ${size(used.week)} in 7 days`));
+    })) : null,
+    usage.workSites.length ? el('div', { className: 'tests' },
+      el('div', { className: 'ip-head' }, el('b', {}, 'Work websites'), el('span', { className: 'hint' }, test ? `Tested ${ago(test.at)}` : 'Not tested yet'),
+        el('button', { className: 'link', 'aria-label': `Test ${proxy.label}`, onclick: run(() => testIp(proxy), `${proxy.label} tested`) }, 'Test')),
+      test && el('ul', {}, test.results.map((t) => el('li', {}, t.site, el('b', { className: RESULTS[t.result][0] }, RESULTS[t.result][1]))))) : null);
+}
+
+function ipsPage() {
+  if (!usage) return [el('h1', {}, 'IPs')];
+  const live = data.users.filter((u) => speedNow(u) > 0);
+  const away = data.proxies.some((p) => p.siteTest?.includes('turned-away'));
+  return [el('div', { className: 'head' },
+    el('div', {}, el('h1', {}, 'IPs'), el('p', {}, `${speedText(total(live, speedNow))} now, ${size(total(data.users, (u) => usedBy(u).today))} today. Data arrives about every 10 minutes.`)),
+    el('div', { className: 'tools' },
+      el('button', { className: 'btn', onclick: workSitesDialog }, usage.workSites.length ? 'Work websites' : 'Add work websites'),
+      usage.workSites.length && data.proxies.length ? el('button', { className: 'btn main', onclick: testEveryIp }, 'Test every IP') : null)),
+  away && el('p', { className: 'note' }, el('b', {}, 'Turned the test away'), ' does not always mean blocked. Some websites refuse every automatic test, so open it once in a real browser on that IP.'),
+  el('div', { className: 'panels' }, data.proxies.map(ipCard))];
+}
+
+// ---- Websites ----
+// Traffic that programs and pages create by themselves.
+const BACKGROUND = /(^|\.)(no-name|gstatic\.com|googleapis\.com|googleusercontent\.com|google-analytics\.com|googletagmanager\.com|googletagservices\.com|googlesyndication\.com|googleadservices\.com|doubleclick\.net|gvt1\.com|gvt2\.com|ggpht\.com|ytimg\.com|fbcdn\.net|cdninstagram\.com|twimg\.com|licdn\.com|microsoft\.com|windows\.com|windows\.net|windowsupdate\.com|msftconnecttest\.com|msftncsi\.com|msedge\.net|azureedge\.net|azure\.com|msn\.com|live\.com|office\.net|digicert\.com|sectigo\.com|lencr\.org|verisign\.com|globalsign\.com|akamaized\.net|akamai\.net|akamaihd\.net|akamaiedge\.net|cloudfront\.net|amazonaws\.com|cloudflare\.com|cloudflareinsights\.com|cloudflare-dns\.com|cloudflare-ech\.com|jsdelivr\.net|unpkg\.com|fastly\.net|fontawesome\.com|typekit\.net|hotjar\.com|clarity\.ms|segment\.io|sentry\.io|newrelic\.com|nr-data\.net|adnxs\.com|criteo\.com|criteo\.net|rubiconproject\.com|pubmatic\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|adsrvr\.org|bing\.net|mozilla\.org|mozilla\.net|firefox\.com|kaspersky\.com|avast\.com|avcdn\.net|mcafee\.com|norton\.com)$/;
+const siteName = (site) => (site === 'no-name' ? 'Apps without a website name' : site);
+const nameOf = (id) => data.users.find((u) => u.id === id)?.name || 'Someone';
+const blocksOn = (site) => web.blocks.filter((b) => site === b.site || site.endsWith(`.${b.site}`));
+
+async function loadWeb() {
+  const asked = `${view.user}|${view.days}`;
+  const reply = await api('GET', `websites?today=${localDay()}&days=${view.days}&user=${view.user}`);
+  if (asked === `${view.user}|${view.days}`) web = reply;
+}
+const show = (change) => async () => {
+  Object.assign(view, change);
+  try { await loadWeb(); } catch (problem) { toast(problem.message); }
+  if (page === 'websites') draw();
+};
+
+function blockDialog(site = '') {
+  form({
+    title: site ? `Block ${site}?` : 'Block a website',
+    intro: site ? `It also blocks every address inside it, like mail.${site}. Open pages close within about a minute.` : 'It also blocks every address inside it. Open pages close within about a minute.',
+    fields: [
+      !site && field('Website', el('input', { name: 'site', required: true, spellcheck: false, placeholder: 'example.com' }), { wide: true }),
+      field('Block for', el('select', { name: 'userId' }, el('option', { value: '', selected: !view.user }, 'Everyone'),
+        data.users.map((u) => el('option', { value: u.id, selected: u.id === view.user }, u.name))), { wide: true, hint: 'Blocks work while Node Connect is connected' }),
+    ].filter(Boolean),
+    submit: 'Block', danger: true,
+    async save(values) {
+      const reply = await api('POST', 'blocks', { site: site || values.get('site'), userId: values.get('userId') });
+      await loadWeb();
+      return `${reply.site} is blocked for ${values.get('userId') ? nameOf(values.get('userId')) : 'everyone'}`;
+    },
+  });
+}
+const allow = (b) => run(async () => { await api('DELETE', 'blocks', { site: b.site, userId: b.userId }); await loadWeb(); draw(); }, `${b.site} is allowed again`);
+
+function siteRows() {
+  const wanted = view.find.trim().toLowerCase();
+  const rows = web.sites.filter((s) => (view.background || !BACKGROUND.test(s.site)) && s.site.includes(wanted));
+  if (!rows.length) return el('tr', {}, el('td', { colSpan: 5 }, web.sites.length ? 'Nothing matches.' : 'Nothing yet. Websites appear about 10 minutes after someone opens them.'));
+  return rows.map((s) => {
+    const blocked = blocksOn(s.site);
+    const mine = blocked.filter((b) => !b.userId || !view.user || b.userId === view.user);
+    return el('tr', { className: 'person' },
+      el('td', { className: 'name' }, siteName(s.site), el('span', { className: 'sub' }, `${ago(s.last)}, ${size(s.bytes)}`)),
+      el('td', { className: 'wide-only' }, view.user ? plural(s.opens, 'connection') : plural(s.people, 'person', 'people')),
+      el('td', { className: 'wide-only' }, size(s.bytes)),
+      el('td', { className: 'wide-only' }, ago(s.last)),
+      el('td', { className: 'ends' }, mine.length > 0
+        && el('b', { className: 'trouble' }, `Blocked for ${mine.some((b) => !b.userId) ? 'everyone' : mine.length > 1 ? plural(mine.length, 'person', 'people') : nameOf(mine[0].userId)}`),
+      s.site !== 'no-name' && !(mine.length && view.user) && !mine.some((b) => !b.userId) && el('button', { className: 'link', 'aria-label': `Block ${s.site}`, onclick: () => blockDialog(s.site) }, 'Block')));
+  });
+}
+
+function websitesPage() {
+  if (!web) return [el('h1', {}, 'Websites')];
+  const rows = el('tbody', {});
+  const fill = () => rows.replaceChildren(...[siteRows()].flat());
+  fill();
+  const old = data.devices.filter((d) => d.status === 'approved' && (!view.user || d.userId === view.user) && isFresh(d) && d.version.localeCompare('1.5.0', 'en', { numeric: true }) < 0);
+  const choose = (label, options, chosen, pick) => el('select', { 'aria-label': label, onchange: (e) => pick(e.target.value)() }, options.map(([value, text]) => el('option', { value, selected: String(value) === String(chosen) }, text)));
+  return [
+    el('div', { className: 'head' },
+      el('div', {}, el('h1', {}, 'Websites'), el('p', {}, 'Names only, while connected. The app tells people about this. Deleted after 14 days.')),
+      el('div', { className: 'tools' },
+        choose('Person', [['', 'Everyone'], ...data.users.map((u) => [u.id, u.name])], view.user, (user) => show({ user })),
+        choose('Period', [[1, 'Today'], [7, 'Last 7 days'], [14, 'Last 14 days']], view.days, (days) => show({ days: Number(days) })),
+        el('input', { id: 'site-search', type: 'search', value: view.find, placeholder: 'Find a website', 'aria-label': 'Find a website', oninput: (e) => { view.find = e.target.value; fill(); } }),
+        el('button', { className: 'btn main', onclick: () => blockDialog() }, 'Block a website'))),
+    !web.record && el('div', { className: 'alarm' }, 'Website history is off. Blocks still work.'),
+    old.length ? el('p', { className: 'note' }, `${plural(old.length, 'laptop')} still ${old.length === 1 ? 'uses' : 'use'} an older app. History and blocks need version 1.5.0.`) : null,
+    el('table', { className: 'team sites' },
+      el('thead', {}, el('tr', {}, ['Website', view.user ? 'Opened' : 'Used by', 'Data', 'Last opened'].map((h, i) => el('th', { scope: 'col', className: i ? 'wide-only' : '' }, h)), el('th', { scope: 'col', className: 'ends' }))), rows),
+    el('div', { className: 'row' }, el('button', { className: 'btn', onclick: run(async () => { await loadWeb(); draw(); }) }, 'Refresh'),
+      el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: view.background, onchange: (e) => { view.background = e.target.checked; fill(); } }), 'Show background traffic, like ads and Windows updates')),
+    el('div', { className: 'panels after' },
+      el('section', { className: 'panel' }, el('h2', {}, 'Blocked websites'),
+        web.blocks.length ? el('ul', { className: 'laptops' }, web.blocks.map((b) => el('li', {}, el('span', {}, el('b', {}, b.site), el('span', { className: 'hint' }, b.userId ? nameOf(b.userId) : 'Everyone')),
+          el('button', { className: 'link', 'aria-label': `Allow ${b.site}`, onclick: allow(b) }, 'Allow')))) : el('p', {}, 'Nothing is blocked. Blocks work while Node Connect is connected. After someone disconnects, their normal internet has no blocks.')),
+      el('section', { className: 'panel' }, el('h2', {}, 'History'),
+        el('p', {}, 'Tell your team in writing before you use this. Connect covers their personal browsing too.'),
+        el('ul', { className: 'laptops' }, el('li', {}, 'Keep website history', el('input', { type: 'checkbox', role: 'switch', checked: web.record, 'aria-label': 'Keep website history',
+          onchange: run(async () => { await api('PATCH', 'websites', { on: !web.record }); await loadWeb(); draw(); }, web.record ? 'History is off. Apps stop within a minute' : 'History is on') }))),
+        el('div', { className: 'row' }, el('button', { className: 'btn danger', onclick: () => form({
+          title: 'Delete all website history?', intro: 'This removes it for everyone and cannot be undone. Blocks stay.', submit: 'Delete history', danger: true,
+          save: async () => { await api('DELETE', 'websites'); await loadWeb(); return 'History deleted'; },
+        }) }, 'Delete history')))),
+  ];
 }
 
 // ---- Settings ----
@@ -517,19 +686,19 @@ function gatewayBlock() {
 const settingsPage = () => [el('div', { className: 'head' }, el('h1', {}, 'Settings')), extras && el('div', { className: 'panels' }, alertsBlock(), gatewayBlock())];
 
 function draw() {
-  const typing = document.activeElement?.id === 'search' ? document.activeElement.selectionStart : null;
+  const typing = ['search', 'site-search'].includes(document.activeElement?.id) ? [document.activeElement.id, document.activeElement.selectionStart] : null;
   const waiting = pending().length;
   document.title = waiting ? `(${waiting}) Node Connect admin` : 'Node Connect admin';
   root.replaceChildren(el('div', { className: 'shell' },
     el('nav', { className: 'top', 'aria-label': 'Main' }, el('b', {}, 'Node Connect'),
       Object.entries(PAGES).map(([key, name]) => el('button', { 'aria-current': key === page ? 'page' : null, onclick: () => go(key) }, name)),
       el('button', { className: 'out', onclick: signOut }, 'Sign out')),
-    el('main', {}, { team: teamPage, activity: activityPage, settings: settingsPage }[page]())));
+    el('main', {}, { team: teamPage, ips: ipsPage, websites: websitesPage, activity: activityPage, settings: settingsPage }[page]())));
   lastStatus = new Map(data.users.map((u) => [u.id, statusOf(u)[1]]));
   if (typing !== null) {
-    const box = document.getElementById('search');
+    const box = document.getElementById(typing[0]);
     box?.focus();
-    box?.setSelectionRange(typing, typing);
+    box?.setSelectionRange(typing[1], typing[1]);
   }
 }
 
@@ -543,14 +712,17 @@ async function go(next) {
 async function refresh() {
   clearTimeout(timer);
   try {
-    const [state, log, more] = await Promise.all([
+    const [state, log, more, used] = await Promise.all([
       api('GET', 'state'), page === 'activity' ? api('GET', 'activity') : null, page === 'settings' ? api('GET', 'extras') : null,
+      page === 'ips' ? api('GET', `usage?today=${localDay()}&days=7`) : null,
+      page === 'websites' && !web ? loadWeb() : null, // later only when asked, because it is a big question for the server
     ]);
-    const before = JSON.stringify([data && { ...data, now: 0 }, logEntries, extras]);
+    const before = JSON.stringify([data && { ...data, now: 0 }, logEntries, extras, usage, web]);
     data = state;
     if (log) logEntries = log.activity;
     if (more) extras = more;
-    const changed = before !== JSON.stringify([{ ...data, now: 0 }, logEntries, extras]);
+    if (used) usage = used;
+    const changed = before !== JSON.stringify([{ ...data, now: 0 }, logEntries, extras, usage, web]);
     // Leave the page alone while a dialog is open or nothing changed, so clicks never miss.
     if (!dialog.open && (changed || !root.querySelector('.shell'))) draw();
   } finally {

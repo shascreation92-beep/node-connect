@@ -168,6 +168,7 @@ const screens = {
     facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], ['Connect switches', 'Every browser and app']),
     s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
       : s.firstTime && note('The first time, Windows asks for permission. Choose Yes.'),
+    s.recorded && note('While connected, your admin can see which websites this laptop opens. Disconnect for personal use.'),
     actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
     s.laptopState === 'permission' ? note('Windows is asking for permission. Choose Yes in its window.') : null,
@@ -185,7 +186,8 @@ const screens = {
       s.offline ? ['Server', 'Not answering, retrying', { className: 'fair' }] : null,
       ['Connected', '0 sec', { id: 'session' }],
       s.laptopState === 'retrying' ? ['This laptop', 'Paused, reconnecting', { className: 'fair' }] : null,
-      ['Top speed', speedTestButton()]),
+      s.warning || s.offline || s.laptopState === 'retrying' ? null : ['Top speed', speedTestButton()], // makes room for the warnings
+      s.recorded ? ['Your admin can see', 'Names of websites'] : null),
     actions(button('Disconnect', 'other', 'disconnect'))]],
   problem: (s) => {
     const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
@@ -210,7 +212,7 @@ function render(next) {
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.recorded, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
