@@ -7,6 +7,10 @@
   --ink: #171528; --muted: #5c5873; --line: #e6e3ef; --accent: #6d4fe0; --accent-hover: #5a3ecb; --on-accent: #fff;
   --good: #1e7a4c; --fair: #8a5300; --bad: #b3261e; --press: #f1eefb;
   --field-ink: #171528; --field-accent: #6d4fe0; --live-ink: #fff; --live-accent: #fff; --trouble-ink: #171528; --trouble-accent: #b3261e;
+  /* The globe: its sunny side, its night side and the city lights. */
+  --field-day: #faf9ff; --field-night: #bdb4e2; --field-city: #a14e00;
+  --live-day: #7c60ec; --live-night: #4027a3; --live-city: #ffd58a;
+  --trouble-day: #fff7f6; --trouble-night: #edc1bc; --trouble-city: #9a4a00;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -14,6 +18,8 @@
     --ink: #f1effa; --muted: #a6a1c0; --line: #2f2b47; --accent: #7357e8; --accent-hover: #8369f0;
     --good: #5fd39a; --fair: #f2b95c; --bad: #f58a8a; --press: #252136;
     --field-ink: #f1effa; --field-accent: #a996ff; --trouble-ink: #f1effa; --trouble-accent: #f58a8a;
+    --field-day: #4d4580; --field-night: #1b182c; --field-city: #ffcf87;
+    --trouble-day: #66303a; --trouble-night: #260f14; --trouble-city: #ffcf87;
   }
 }
 * { box-sizing: border-box; margin: 0; }
@@ -38,7 +44,7 @@ header button:hover { opacity: 1; text-decoration: underline; text-underline-off
 #top { padding: 10px 24px 0; }
 .say { font: 600 15px/1.35 Manrope; }
 .title { font: 700 35px/1.06 "Space Grotesk"; letter-spacing: -.04em; text-wrap: balance; padding-top: 6px; max-width: 350px; }
-.address { margin: 3px 0 0 -2px; font: 700 var(--size, 50px)/1.08 "Space Grotesk"; letter-spacing: -.045em; user-select: text; white-space: nowrap; }
+.address { margin: 3px 0 0 -2px; font: 700 var(--size, 50px)/1.08 "Space Grotesk"; letter-spacing: -.015em; user-select: text; white-space: nowrap; }
 .address.long { --size: 28px; }
 .address.code { --size: 92px; line-height: 1; letter-spacing: 0; }
 .address .line { display: block; overflow: hidden; }
