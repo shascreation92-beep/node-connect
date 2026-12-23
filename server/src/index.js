@@ -70,7 +70,7 @@ function speedSample() {
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/api/ip') {
-    return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '' });
+    return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '', network: request.cf?.asOrganization || '' });
   }
   if (request.method === 'GET' && url.pathname === '/api/speed') return speedSample();
   if (!env.ADMIN_KEY || !env.APP_SECRET) throw new HttpError(503, 'Setup is not finished. Run "npm run setup" in the server folder.');

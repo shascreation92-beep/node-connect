@@ -192,14 +192,15 @@ const Scene = (() => {
     }
     brush.beginPath();
     for (const [x, y] of line) brush.lineTo(x, y);
-    brush.strokeStyle = 'rgb(255 255 255 / .55)';
+    const colour = getComputedStyle(document.body).getPropertyValue('--link').trim();
+    brush.strokeStyle = faded(colour, 0.6);
     brush.lineWidth = 1.5;
     brush.stroke();
     brush.lineTo(w + 2, h);
     brush.lineTo(0, h);
     const fill = brush.createLinearGradient(0, 0, 0, h);
-    fill.addColorStop(0, 'rgb(255 255 255 / .34)');
-    fill.addColorStop(1, 'rgb(255 255 255 / .04)');
+    fill.addColorStop(0, faded(colour, 0.32));
+    fill.addColorStop(1, faded(colour, 0.03));
     brush.fillStyle = fill;
     brush.fill();
   }
@@ -549,8 +550,8 @@ const Scene = (() => {
       if (nextMode !== mode) {
         pulses = [];
         nextPulse = Math.max(nextPulse, now + 250);
+        if (nextMode === 'live' || mode === 'live') samples = { down: Array(SAMPLES + 2).fill(0), up: Array(SAMPLES + 2).fill(0) }; // now it measures something else
         if (nextMode === 'live') {
-          samples = { down: Array(SAMPLES + 2).fill(0), up: Array(SAMPLES + 2).fill(0) };
           routeAt = now;
           const { b } = plan(canvas.clientWidth);
           for (const wait of [0, 260, 520]) ripples.push({ start: now + wait, from: b, reach: 1.15, life: 2200 });

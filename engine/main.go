@@ -5,6 +5,7 @@
 //	install     copies itself to Program Files and starts the service (needs admin rights)
 //	uninstall   removes all of that
 //	check URL   prints what a website sees from this laptop
+//	network     prints which network this laptop is on, once a second
 //
 // Windows itself starts it without a command, as the service.
 package main
@@ -50,8 +51,10 @@ func main() {
 		err = uninstall()
 	case command == "check" && len(os.Args) == 3:
 		err = check(os.Args[2])
+	case command == "network":
+		err = watchNetwork()
 	default:
-		err = errors.New("use install, uninstall or check URL")
+		err = errors.New("use install, uninstall, check URL or network")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

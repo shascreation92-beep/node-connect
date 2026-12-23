@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	tunnelName     = "Node Connect"
 	tunnelAddress4 = "172.19.0.1"
 	tunnelAddress6 = "fdfe:dcba:9876::1"
 	startTime      = 25 * time.Second
@@ -188,7 +189,7 @@ func singBoxSettings(p plan, program string) map[string]any {
 			"strategy": "ipv4_only",
 		},
 		"inbounds": []object{{
-			"type": "tun", "tag": "laptop", "interface_name": "Node Connect",
+			"type": "tun", "tag": "laptop", "interface_name": tunnelName,
 			"address": []string{tunnelAddress4 + "/30", tunnelAddress6 + "/126"},
 			"mtu":     1500, "auto_route": true, "strict_route": true, "stack": "mixed",
 		}},

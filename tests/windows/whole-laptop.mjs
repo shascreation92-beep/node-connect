@@ -11,6 +11,7 @@ import { httpProxy } from '../fakes.mjs';
 const require = createRequire(import.meta.url);
 const { Forwarder } = require('../../desktop/src/forwarder.js');
 const { Laptop } = require('../../desktop/src/laptop.js');
+const { Network } = require('../../desktop/src/network.js');
 const { apiUrl } = require('../../desktop/app.config.json');
 
 const folder = join(import.meta.dirname, '..', '..', 'desktop', 'engine');
@@ -67,6 +68,28 @@ test('before: this computer has normal internet, so the tests below can fail', a
   assert.ok((await python(TCP(physical))).ok);
   console.log('# UDP works on this computer normally:', (await python(STUN())).ok);
   assert.equal(await laptop.ready(), false);
+});
+
+// Runs beside the other tests, so it also has to be right while the tunnel is up.
+const readNetwork = (seconds, busy) => new Promise((resolve) => {
+  const seen = [];
+  const watcher = new Network({ folder });
+  watcher.on('change', () => seen.push({ ...watcher.view }));
+  let most = 0;
+  const timer = setInterval(() => { most = Math.max(most, watcher.speed.down); }, 200);
+  watcher.start();
+  setTimeout(busy, 2500);
+  setTimeout(() => { clearInterval(timer); watcher.stop(); resolve({ seen, most }); }, seconds * 1000);
+});
+const download = () => curl('-o', 'NUL', 'https://speed.cloudflare.com/__down?bytes=25000000');
+let homeKind;
+
+test('the app sees which network this computer is on, and its live speed', async () => {
+  const { seen, most } = await readNetwork(9, download);
+  console.log('# network:', JSON.stringify(seen.at(-1)), `${Math.round(most)} Mbps`);
+  assert.ok(seen.at(-1).online && seen.at(-1).kind);
+  assert.ok(most > 1, `only ${most} Mbps seen`);
+  homeKind = seen.at(-1).kind;
 });
 
 test('the service installs the way the app does it, and again over itself', async () => {
@@ -139,6 +162,12 @@ test('the service recovers after it is killed', async () => {
   await until('retrying', () => laptop.state === 'retrying');
   await until('on', () => laptop.state === 'on');
   assert.equal((await python(TCP())).out, '172.19.0.1');
+});
+
+test('the real network is still shown, not the tunnel', async () => {
+  const { seen, most } = await readNetwork(9, download);
+  assert.equal(seen.at(-1).kind, homeKind);
+  assert.ok(most > 1, `only ${most} Mbps seen`);
 });
 
 test('speed through the tunnel', async () => {

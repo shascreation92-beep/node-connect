@@ -41,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false,
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, provider: '',
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -125,10 +125,16 @@ class Controller extends EventEmitter {
     }
   }
 
+  // The app itself always uses the normal internet, so this is right while connected too.
+  networkChanged() {
+    this.#set({ ownIp: '', provider: '' });
+    return this.#findOwnIp();
+  }
+
   // Shown before connecting, so people can see what changes. It is never stored.
   async #findOwnIp() {
-    const ownIp = await this.api.ownIp().catch(() => '');
-    if (!this.#closed && ownIp !== this.view.ownIp) this.#set({ ownIp });
+    const { ip, provider } = await this.api.own().catch(() => ({ ip: '', provider: '' }));
+    if (!this.#closed && (ip !== this.view.ownIp || provider !== this.view.provider)) this.#set({ ownIp: ip, provider });
   }
 
   #set(patch) {

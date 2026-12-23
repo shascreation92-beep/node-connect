@@ -1,7 +1,7 @@
 // Turns raw traffic counts into the live numbers on screen.
 const PING_EVERY = 5000;
 
-function createMeter({ controller, forwarder, speedUrl, now = Date.now }) {
+function createMeter({ controller, forwarder, speedUrl, testOwn, now = Date.now }) {
   let session = 0;
   let start = null;
   let last = null;
@@ -41,10 +41,9 @@ function createMeter({ controller, forwarder, speedUrl, now = Date.now }) {
     },
     async test() {
       if (testing) throw new Error('A speed test is already running.');
-      if (controller.view.phase !== 'connected') throw new Error('Connect first, then test the speed.');
       testing = true;
       try {
-        return await forwarder.testSpeed(speedUrl);
+        return await (controller.view.phase === 'connected' ? forwarder.testSpeed(speedUrl) : testOwn());
       } finally {
         testing = false;
       }

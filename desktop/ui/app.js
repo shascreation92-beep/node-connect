@@ -3,6 +3,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 let state = null;
 let shown = '';
 let speedTest = '';
+let lastPhase = '';
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -70,6 +71,20 @@ function figures(lines, label, kind) {
 }
 const address = (ip) => figures(addressLines(ip), ip, ip.includes(':') ? 'long' : '');
 
+// ---- This laptop's own network ----
+const KINDS = { wifi: 'Wi-Fi', cable: 'Cable', mobile: 'Mobile data', other: 'Network' };
+const SHORT = [[/pakistan telecom/i, 'PTCL'], [/nayatel/i, 'Nayatel'], [/transworld/i, 'Transworld'], [/storm\s?fiber|cyber internet/i, 'StormFiber'], [/pmcl|jazz|mobilink|pakistan mobile/i, 'Jazz'], [/telenor/i, 'Telenor'], [/zong|cmpak/i, 'Zong'], [/ufone/i, 'Ufone'], [/wateen/i, 'Wateen'], [/special communication/i, 'SCO']];
+// Registered company names are long. People know the short one.
+const providerName = (name) => SHORT.find(([pattern]) => pattern.test(name))?.[1]
+  || name.replace(/[,\s]*(\(?(pvt|private)\.?\)?|ltd\.?|limited|inc\.?|llc|plc|corporation|company)\b[.)]*/gi, '').trim().slice(0, 28);
+function networkRows(s) {
+  if (!s.network) return [];
+  if (!s.network.online) return [['Network', 'No internet', { className: 'bad' }]];
+  const kind = KINDS[s.network.kind];
+  return [['Network', s.network.name && kind ? `${s.network.name}, ${kind}` : s.network.name || kind || 'Checking'],
+    s.provider ? ['Internet from', providerName(s.provider)] : null];
+}
+
 // ---- Building blocks ----
 const say = (text) => el('h1', { className: 'say' }, text);
 const title = (text) => { lastLines = []; return el('h1', { className: 'title' }, text); };
@@ -123,6 +138,10 @@ function emailForm(s) {
   }, el('label', { htmlFor: 'email' }, 'Work email'), input, error, actions(submit));
 }
 
+const speedTiles = () => el('dl', { className: 'speeds' },
+  el('div', { className: 'glass' }, el('canvas', { id: 'down-graph', ariaHidden: 'true' }), el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
+  el('div', { className: 'glass' }, el('canvas', { id: 'up-graph', ariaHidden: 'true' }), el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps'))));
+
 function speedTestButton() {
   return el('button', {
     id: 'speed-test', className: 'text', type: 'button', disabled: speedTest === 'running',
@@ -165,9 +184,10 @@ const screens = {
   off: (s) => ['idle', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
   no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
   ready: (s) => ['idle', 'field', s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [title('Not connected')], [
-    facts(['Your UK address', s.label || 'Ready'], ['Access', 'Approved', { className: 'good' }], ['Connect switches', 'Every browser and app']),
+    s.network && speedTiles(),
+    facts(...networkRows(s), ['Your UK address', s.label || 'Ready'], ['Top speed', speedTestButton()]),
     s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
-      : s.firstTime && note('The first time, Windows asks for permission. Choose Yes.'),
+      : s.firstTime && note('Connect switches every browser and app. The first time, Windows asks for permission. Choose Yes.'),
     s.recorded && note('While connected, your admin can see which websites this laptop opens. Disconnect for personal use.'),
     actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
@@ -177,14 +197,13 @@ const screens = {
       ['This laptop', s.laptopState === 'permission' ? 'Waiting for permission' : s.ip ? 'Switching now' : 'Next', { className: s.ip || s.laptopState === 'permission' ? 'fair' : '' }]),
     actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
   connected: (s) => ['live', 'live', [say(`This laptop is seen in ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
-    el('dl', { className: 'speeds' },
-      el('div', { className: 'glass' }, el('canvas', { id: 'down-graph', ariaHidden: 'true' }), el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
-      el('div', { className: 'glass' }, el('canvas', { id: 'up-graph', ariaHidden: 'true' }), el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps')))),
+    speedTiles(),
     facts(
       ['Response time', 'Measuring', { id: 'ping' }],
       s.warning === 'country' ? ['Location', `Some sites may see ${countryName(s.exitCountry)}`, { className: 'fair' }] : null,
       s.offline ? ['Server', 'Not answering, retrying', { className: 'fair' }] : null,
       ['Connected', '0 sec', { id: 'session' }],
+      s.warning || s.offline || s.laptopState === 'retrying' ? null : networkRows(s)[0],
       s.laptopState === 'retrying' ? ['This laptop', 'Paused, reconnecting', { className: 'fair' }] : null,
       s.warning || s.offline || s.laptopState === 'retrying' ? null : ['Top speed', speedTestButton()], // makes room for the warnings
       s.recorded ? ['Your admin can see', 'Names of websites'] : null),
@@ -212,11 +231,12 @@ function render(next) {
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.recorded, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.recorded, next.network, next.provider, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
-  if (phase !== 'connected') speedTest = '';
+  if (phase !== lastPhase) speedTest = ''; // the UK and the normal internet have different speeds
+  lastPhase = phase;
   const [mode, colour, top, sheet] = screens[phase](next);
   document.body.dataset.phase = phase;
   $('top').replaceChildren(...top);
@@ -250,6 +270,7 @@ window.app.onStats((stats) => {
   Scene.sample(stats.down, stats.up);
   $('down').textContent = megabits(stats.down);
   $('up').textContent = megabits(stats.up);
+  if (!$('ping')) return; // before connecting there is only the speed
   const [text, className] = quality(stats.ping);
   Object.assign($('ping'), { textContent: text, className });
   $('session').textContent = `${duration(stats.seconds)}, ${size(stats.used)} used`;

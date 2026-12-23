@@ -65,7 +65,22 @@ function createApi(baseUrl, getGateway = () => null) {
   return {
     ipUrl: `${baseUrl}/api/ip`,
     speedUrl: `${baseUrl}/api/speed`,
-    ownIp: () => fetch(`${baseUrl}/api/ip`, { signal: AbortSignal.timeout(TIMEOUT) }).then((r) => r.json()).then((r) => String(r.ip || '')),
+    own: () => fetch(`${baseUrl}/api/ip`, { signal: AbortSignal.timeout(TIMEOUT) }).then((r) => r.json())
+      .then((r) => ({ ip: String(r.ip || ''), provider: String(r.network || '') })),
+    // Megabits per second on the normal internet.
+    async testOwn() {
+      const response = await fetch(`${baseUrl}/api/speed`, { signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new ApiError('The speed test did not finish.');
+      let first = 0;
+      let size = 0;
+      for await (const part of response.body) {
+        if (first) size += part.length;
+        else first = performance.now();
+      }
+      const seconds = (performance.now() - first) / 1000;
+      if (!size || seconds <= 0) throw new ApiError('The speed test did not finish.');
+      return (size * 8) / seconds / 1e6;
+    },
     register: (data) => post('/api/device/register', data),
     checkIn: (token, data) => post('/api/device/check-in', data, token),
     forget: (token) => post('/api/device/forget', {}, token),

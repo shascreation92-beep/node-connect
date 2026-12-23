@@ -7,6 +7,7 @@ const { Controller } = require('./controller');
 const { Forwarder } = require('./forwarder');
 const { Laptop } = require('./laptop');
 const { createMeter } = require('./meter');
+const { Network } = require('./network');
 const { createStore } = require('./store');
 
 const UPDATE_CHECK_EVERY = 2 * 60 * 60 * 1000;
@@ -21,6 +22,7 @@ let quitting = false;
 let update = '';
 let meter = null;
 let forwarder = null;
+let network = null;
 
 const vault = {
   lock: (text) => {
@@ -36,6 +38,7 @@ const state = () => ({
   configured: Boolean(apiUrl),
   version: app.getVersion(),
   update,
+  network: network?.view || null,
   openAtLogin: app.getLoginItemSettings().openAtLogin,
 });
 
@@ -71,6 +74,8 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) window.show(); });
+  window.on('show', () => network?.start());
+  window.on('hide', () => network?.stop());
   window.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -161,10 +166,18 @@ async function start() {
     }
     refresh();
   });
-  meter = createMeter({ controller, forwarder, speedUrl: controller.api.speedUrl });
+  if (process.platform === 'win32') {
+    network = new Network({ folder });
+    network.on('change', () => {
+      controller.networkChanged();
+      refresh();
+    });
+  }
+  meter = createMeter({ controller, forwarder, speedUrl: api.speedUrl, testOwn: api.testOwn });
   setInterval(async () => {
-    if (!window?.isVisible() || controller.view.phase !== 'connected') return;
-    window.webContents.send('stats', await meter.read());
+    if (!window?.isVisible()) return;
+    if (controller.view.phase === 'connected') window.webContents.send('stats', await meter.read());
+    else if (network) window.webContents.send('stats', network.speed);
   }, 1000);
   nativeTheme.on('updated', refresh);
   controller.on('recorded', () => notify('Your admin can see website names', 'While you are connected, your admin can see which websites this laptop opens. Disconnect for personal use.', true));
