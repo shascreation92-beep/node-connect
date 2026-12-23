@@ -64,7 +64,7 @@ before(async () => {
   const values = {};
   const api = createApi(server.url);
   laptop = new Laptop({
-    pipe, checkUrl: api.ipUrl, isInstalled: () => Boolean(engine), times: { connect: 300, start: 1000, retry: 50 },
+    pipe, checkUrl: api.ipUrl, isInstalled: () => Boolean(engine), times: { connect: 300, boot: 4000, start: 1000, retry: 50 },
     run: (program, args, options, done) => {
       if (args[0] === 'check') return done(seen ? null : new Error('no answer'), JSON.stringify(seen));
       asked += 1;
@@ -169,6 +169,18 @@ test('Disconnect gives the normal internet back, and Connect does not ask for pe
   assert.equal(view().laptopState, 'off');
   controller.connect();
   await until('on again', connected);
+  assert.equal(asked, before);
+});
+
+test('a service that Windows starts late does not bring the permission window back', async () => {
+  const before = asked;
+  controller.disconnect();
+  await engine.stop();
+  controller.connect();
+  await wait(1200); // well past the normal wait
+  assert.equal(asked, before);
+  await engine.start();
+  await until('connected', () => view().phase === 'connected');
   assert.equal(asked, before);
 });
 

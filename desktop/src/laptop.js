@@ -10,7 +10,7 @@ const path = require('node:path');
 const ENGINE = 2; // keep equal to engineVersion in engine/main.go
 const PIPE = '\\\\.\\pipe\\node-connect-engine';
 const INSTALLED = path.join(process.env.ProgramW6432 || process.env.ProgramFiles || '', 'Node Connect Engine', 'node-connect-engine.exe');
-const TIMES = { connect: 5000, start: 45_000, retry: 2000 };
+const TIMES = { connect: 5000, boot: 40_000, start: 45_000, retry: 2000 };
 
 class Laptop extends EventEmitter {
   #pipe = null;
@@ -37,6 +37,12 @@ class Laptop extends EventEmitter {
     this.emit('change');
   }
 
+  // Windows can start the service long after the app when the laptop has just been switched on.
+  // Giving up early would ask for a permission that was already given.
+  #patience() {
+    return this.isInstalled() ? this.times.boot : this.times.connect;
+  }
+
   // Safe to call again with the same plan. A new port or address restarts the tunnel, blocked meanwhile.
   // `check` receives what a website sees from an ordinary program and decides whether that is right.
   turnOn(plan, check) {
@@ -50,7 +56,7 @@ class Laptop extends EventEmitter {
     }
     this.#proven = false;
     this.#set('starting');
-    this.#open(++this.#turn, Date.now() + this.times.connect);
+    this.#open(++this.#turn, Date.now() + this.#patience());
   }
 
   // The service restores the normal internet as soon as the pipe closes.
@@ -128,11 +134,11 @@ class Laptop extends EventEmitter {
     }
   }
 
-  // Is the service there, and new enough? It is away for a moment after each use, so ask again
-  // before deciding, or people would see the permission window for nothing.
+  // Is the service there, and new enough? It is away for a moment after each use and while Windows starts,
+  // so keep asking before deciding, or people would see the permission window for nothing.
   async ready() {
     if (this.#pipe) return true;
-    const giveUpAt = Date.now() + this.times.connect;
+    const giveUpAt = Date.now() + this.#patience();
     while (this.isInstalled()) {
       const engine = await this.#greeting();
       if (engine) return engine === ENGINE;

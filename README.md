@@ -30,7 +30,7 @@ On GitHub, open **Actions**, choose **Release the Windows app**, press **Run wor
 
 Installed apps look for a new version when they start and every 2 hours, then offer a restart button. The repository must be public for this to work. It holds no passwords, keys, IPs or user details.
 
-Windows shows a "Windows protected your PC" message for apps without a paid signing certificate. Choose **More info**, then **Run anyway**.
+Windows shows a "Windows protected your PC" message for apps without a paid signing certificate. Choose **More info**, then **Run anyway**. The permission window for **Connect** also says **Unknown publisher** for the same reason. It comes once per laptop. Updates inside the app show neither.
 
 ## Add it to worknode.live
 
