@@ -58,6 +58,7 @@ body > :not(canvas, dialog) { position: relative; }
 header { height: 40px; display: flex; align-items: center; gap: 16px; padding-left: 24px; font-size: 13px; -webkit-app-region: drag; }
 header span { font: 700 14px "Space Grotesk"; letter-spacing: -.02em; }
 header button { -webkit-app-region: no-drag; padding: 6px 0; font-weight: 600; opacity: .85; }
+#privacy-open.recorded::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
 header button:hover { opacity: 1; text-decoration: underline; text-underline-offset: 4px; }
 #top { padding: 10px 24px 0; transition: color .5s .15s; }
 .say { font: 600 15px/1.35 Manrope; }
@@ -116,6 +117,13 @@ dialog::backdrop { background: rgb(20 12 56 / .34); -webkit-backdrop-filter: blu
 dialog h2 { font: 700 26px "Space Grotesk"; letter-spacing: -.035em; margin-bottom: 12px; }
 dialog dl { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 dialog dl > div { min-height: 46px; }
+#privacy { max-height: calc(100% - 54px); }
+#privacy h2 { outline: 0; }
+.scroll { min-height: 0; overflow-y: auto; margin-right: -10px; padding-right: 10px; scrollbar-width: thin; scrollbar-color: var(--switch) transparent; }
+.scroll section + section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.scroll h3 { font-size: 15px; }
+.scroll ul { list-style: none; padding: 0; }
+.scroll li { padding-top: 6px; font-size: 13.5px; color: var(--muted); text-wrap: pretty; }
 #failures { margin-bottom: 10px; font-size: 13px; user-select: text; }
 #failures h3 { font-size: 14px; }
 #failures ul { list-style: none; padding: 0; }

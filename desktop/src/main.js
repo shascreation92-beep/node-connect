@@ -115,6 +115,7 @@ const actions = {
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
   failures: () => forwarder.failures(),
+  privacySeen: () => controller.seePrivacy(),
   openAtLogin: (on) => app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] }),
   installUpdate: () => {
     if (update !== 'ready') return;

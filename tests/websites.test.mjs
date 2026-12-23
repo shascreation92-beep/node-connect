@@ -138,6 +138,9 @@ test('counts that did not arrive are added to newer ones', () => {
 test('people are told that names are recorded, once', () => {
   assert.equal(ali.controller.view.recorded, true);
   assert.equal(ali.told(), 1);
+  assert.equal(ali.controller.view.privacySeen, false);
+  ali.controller.seePrivacy();
+  assert.equal(ali.controller.view.privacySeen, true);
 });
 
 test('the panel lists the websites of each person, by name only', async () => {
@@ -213,6 +216,7 @@ test('turning history off stops it, tells the app, and history can be deleted', 
   await server.admin('PATCH', 'websites', { on: true });
   await until('app knows', () => ali.controller.view.recorded);
   assert.equal(ali.told(), 2);
+  assert.equal(ali.controller.view.privacySeen, false, 'the privacy page opens again');
 });
 
 test('the last websites arrive when the app quits', async () => {

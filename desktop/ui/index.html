@@ -12,6 +12,7 @@
   <header>
     <span>Node Connect</span>
     <button id="settings-open" type="button">Settings</button>
+    <button id="privacy-open" type="button">Privacy</button>
   </header>
   <div id="top" aria-live="polite"></div>
   <main id="sheet"></main>
@@ -27,6 +28,11 @@
     <section id="failures" hidden><h3>Sites that did not open</h3><ul></ul></section>
     <button id="sign-out" class="text danger" type="button">Remove this laptop</button>
     <div class="actions"><button id="settings-close" class="main" type="button">Done</button></div>
+  </dialog>
+  <dialog id="privacy" aria-labelledby="privacy-title">
+    <h2 id="privacy-title" tabindex="-1" autofocus>Privacy and terms</h2>
+    <div class="scroll" id="privacy-text"></div>
+    <div class="actions"><button id="privacy-close" class="main" type="button">Got it</button></div>
   </dialog>
   <script src="land.js"></script>
   <script src="scene.js"></script>

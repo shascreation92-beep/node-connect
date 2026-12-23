@@ -188,7 +188,6 @@ const screens = {
     facts(...networkRows(s), ['Your UK address', s.label || 'Ready'], ['Top speed', speedTestButton()]),
     s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
       : s.firstTime && note('Connect switches every browser and app. The first time, Windows asks for permission. Choose Yes.'),
-    s.recorded && note('While connected, your admin can see which websites this laptop opens. Disconnect for personal use.'),
     actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
     s.laptopState === 'permission' ? note('Windows is asking for permission. Choose Yes in its window.') : null,
@@ -205,8 +204,7 @@ const screens = {
       ['Connected', '0 sec', { id: 'session' }],
       s.warning || s.offline || s.laptopState === 'retrying' ? null : networkRows(s)[0],
       s.laptopState === 'retrying' ? ['This laptop', 'Paused, reconnecting', { className: 'fair' }] : null,
-      s.warning || s.offline || s.laptopState === 'retrying' ? null : ['Top speed', speedTestButton()], // makes room for the warnings
-      s.recorded ? ['Your admin can see', 'Names of websites'] : null),
+      s.warning || s.offline || s.laptopState === 'retrying' ? null : ['Top speed', speedTestButton()]), // makes room for the warnings
     actions(button('Disconnect', 'other', 'disconnect'))]],
   problem: (s) => {
     const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
@@ -228,10 +226,14 @@ function render(next) {
   const signedIn = !['welcome', 'unconfigured'].includes(next.phase);
   $('account').textContent = signedIn ? next.email : 'Not signed in';
   $('sign-out').hidden = !signedIn;
+  $('privacy-open').classList.toggle('recorded', next.recorded);
+  $('privacy-open').title = next.recorded ? 'Your admin can see website names while you are connected' : '';
+  // It opens by itself once, so people know before their website names are seen.
+  if (next.recorded && !next.privacySeen && !document.querySelector('dialog[open]')) openPrivacy();
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.recorded, next.network, next.provider, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
@@ -275,6 +277,33 @@ window.app.onStats((stats) => {
   Object.assign($('ping'), { textContent: text, className });
   $('session').textContent = `${duration(stats.seconds)}, ${size(stats.used)} used`;
 });
+
+// ---- Privacy and terms ----
+const privacy = (recorded) => [
+  ['Your admin can see', [
+    recorded ? 'The names of websites opened while connected, like example.com, with the time and how much data they used. Kept for 14 days.'
+      : 'Website names are not recorded right now. If your admin turns this on, this page opens by itself to tell you.',
+    'Your email, this laptop’s name and its app version.',
+    'When the app was last online, whether it is connected, its UK address, its speed and how much data it used.']],
+  ['Your admin cannot see', [
+    'Pages, searches, messages, passwords or files.',
+    'Anything you open while disconnected.',
+    'The name of your Wi-Fi.']],
+  ['Good to know', [
+    'Connect covers every browser and app on this laptop. Disconnect for personal use.',
+    'Your admin can block websites and turn your access on or off.',
+    'If the UK connection is lost, the internet pauses until it is back or you choose your normal internet.',
+    'The company that provides the UK address carries this traffic. Like any internet company, it can see website names.',
+    'To leave, open Settings and choose Remove this laptop. To have your records deleted, ask your admin.']],
+];
+function openPrivacy() {
+  $('privacy-text').replaceChildren(...privacy(state.recorded).map(([heading, lines]) => el('section', {}, el('h3', {}, heading), el('ul', {}, lines.map((line) => el('li', {}, line))))));
+  $('privacy').showModal();
+  $('privacy-text').scrollTop = 0;
+}
+$('privacy-open').onclick = openPrivacy;
+$('privacy-close').onclick = () => $('privacy').close();
+$('privacy').onclose = () => { if (state.recorded && !state.privacySeen) act('privacySeen'); };
 
 let confirming = false;
 $('settings-open').onclick = () => {

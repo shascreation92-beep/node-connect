@@ -41,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, provider: '',
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '',
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -197,7 +197,8 @@ class Controller extends EventEmitter {
     this.#rev = '';
     this.forwarder.sites.take();
     this.#blockRev = '';
-    this.store.set({ token: '', code: '', wanted: false, gateway: null, toldRecorded: false });
+    this.store.set({ token: '', code: '', wanted: false, gateway: null, toldRecorded: false, privacySeen: false });
+    Object.assign(this.view, { recorded: false, privacySeen: false });
     this.#set({ phase: 'welcome', name: '', label: '', code: '', problem: '', warning: '', offline: false });
   }
 
@@ -292,7 +293,7 @@ class Controller extends EventEmitter {
     return { day, up, down, peak: Math.round(peak), sites };
   }
 
-  // The app always shows when website names are recorded. People should never have to guess.
+  // The app always tells people when website names are recorded, and tells them again if it was turned off and on.
   #applyRules(reply) {
     if (reply.blocks) {
       this.forwarder.setBlocks(reply.blocks);
@@ -302,7 +303,15 @@ class Controller extends EventEmitter {
     this.forwarder.recording = recorded;
     this.view.recorded = recorded;
     if (recorded && !this.store.get('toldRecorded')) this.emit('recorded');
-    if (recorded !== (this.store.get('toldRecorded') === true)) this.store.set({ toldRecorded: recorded });
+    if (recorded !== (this.store.get('toldRecorded') === true)) {
+      this.view.privacySeen = false;
+      this.store.set({ toldRecorded: recorded, privacySeen: false });
+    }
+  }
+
+  seePrivacy() {
+    this.store.set({ privacySeen: true });
+    this.#set({ privacySeen: true });
   }
 
   #serverSilent() {

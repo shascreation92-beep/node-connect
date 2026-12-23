@@ -64,7 +64,7 @@ It uses [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), unchanged an
 ## Websites, blocking and usage
 
 - **Websites** lists the sites each person opened while connected, by name only: never pages, searches, messages or passwords. It is kept for 14 days. You can turn it off or delete it there.
-- **Tell your team in writing first.** Connect covers personal browsing too, and local rules may require it. The app always shows people when names are recorded. That notice cannot be turned off separately.
+- **Tell your team in writing first.** Connect covers personal browsing too, and local rules may require it. When names are recorded, the app opens its **Privacy** page once by itself and keeps a dot beside **Privacy** at the top. That cannot be turned off separately.
 - **Block** a site for one person or everyone. It covers every address inside it, closes open pages within about a minute, and works only while Node Connect is connected. After someone disconnects, their normal internet has no blocks.
 - **IPs** shows the speed and data of each IP and person, and tests your work websites through each IP.
 - History and usage arrive about every 10 minutes. Both need app version 1.5.0.
