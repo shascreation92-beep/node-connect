@@ -41,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '',
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '', health: 'new',
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -309,6 +309,14 @@ class Controller extends EventEmitter {
     }
   }
 
+  async reportProblem(note, facts) {
+    const token = this.store.get('token');
+    if (!token) throw new Error('Ask for access first.');
+    await this.api.report(token, { note, facts }).catch((error) => {
+      throw error.status === 404 ? new Error('Your admin has to update the server before reports work.') : error;
+    });
+  }
+
   seePrivacy() {
     this.store.set({ privacySeen: true });
     this.#set({ privacySeen: true });
@@ -341,7 +349,7 @@ class Controller extends EventEmitter {
 
     this.#applyRules(reply);
     const wasWaiting = this.view.phase === 'waiting';
-    Object.assign(this.view, { label: reply.label, country: reply.country });
+    Object.assign(this.view, { label: reply.label, country: reply.country, health: reply.health || 'new' });
     if ('gateway' in reply) this.store.set({ gateway: reply.gateway }); // kept as the backup address
     const proxy = reply.gateway?.on ? { protocol: 'gateway', ...reply.gateway, token: this.store.get('token') } : reply.proxy;
     if (proxy) {

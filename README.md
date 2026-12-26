@@ -56,6 +56,7 @@ Turn on alerts under **Settings** on each phone that should get them. On iPhone,
 - **If the UK connection is lost,** the whole laptop is paused until it is back or the person chooses **Use my normal internet**.
 - **If the app is closed or crashes,** the laptop returns to its normal internet.
 - **If a website does not open,** open **Settings** in the app. It lists the sites that failed and why. A proxy seller can block some sites, and some sites block proxy addresses. Another IP is the fix for both.
+- **If someone is stuck,** they press **Help** in the app. It shows what will be sent, and the report appears on top of your **Team** page and as a phone alert. The Wi-Fi name and home address stay out of it. Reports are deleted after 30 days or when you press **Solved**.
 - **Printers and shared folders** on the same network keep working.
 - **Known gap:** if the background service itself crashes, the normal internet can come back for a few seconds until Windows restarts it.
 

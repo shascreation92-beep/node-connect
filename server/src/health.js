@@ -4,6 +4,7 @@ import { alertPhones } from './alerts.js';
 import { decrypt } from './crypto.js';
 import { HttpError, json } from './http.js';
 import { bumpVersion, getSettings, logEntry, setSetting } from './settings.js';
+import { forgetOldReports } from './reports.js';
 import { forgetOldDays } from './websites.js';
 
 const PER_RUN = 8;
@@ -243,7 +244,7 @@ async function checkGateway(env) {
 }
 
 export async function runChecks(env) {
-  await forgetOldDays(env).run();
+  await env.DB.batch([forgetOldDays(env), forgetOldReports(env)]);
   await checkGateway(env);
   const { public_url: publicUrl } = await getSettings(env, 'public_url');
   if (!publicUrl) return; // set the first time the admin opens the panel

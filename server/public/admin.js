@@ -337,6 +337,21 @@ function requestsBlock() {
       el('td', {}, el('button', { className: 'btn main', onclick: () => approveDialog(d) }, 'Approve'), el('button', { className: 'btn', onclick: () => rejectDialog(d) }, 'Decline'))))));
 }
 
+function reportsBlock() {
+  if (!data.reports.length) return null;
+  return el('section', { className: 'panel reports' }, el('h2', {}, plural(data.reports.length, 'problem report')),
+    el('ul', {}, data.reports.map((r) => {
+      const user = data.users.find((u) => u.id === r.userId);
+      const name = user?.name || 'Someone';
+      return el('li', {},
+        el('div', {}, el('b', {}, name), el('span', { className: 'hint' }, `${r.device}, ${ago(r.createdAt)}`), r.note && el('p', {}, r.note)),
+        el('dl', {}, JSON.parse(r.facts).map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, value)))),
+        el('div', { className: 'row' },
+          user && el('button', { className: 'btn', 'aria-label': `Edit ${name}`, onclick: () => personDialog(user) }, 'Change their IP'),
+          el('button', { className: 'btn main', 'aria-label': `Mark the report from ${name} as solved`, onclick: run(() => api('DELETE', `reports/${r.id}`), 'Report closed') }, 'Solved')));
+    })));
+}
+
 function alarmBlock() {
   const lines = [];
   for (const proxy of data.proxies) {
@@ -420,7 +435,7 @@ function teamPage() {
   const heading = el('thead', {}, el('tr', {}, ['Person', 'Email', 'Now', 'Last seen', 'Data this month'].map((h, i) => el('th', { scope: 'col', className: i ? 'wide-only' : '' }, h)), el('th', { scope: 'col', className: 'ends' }, 'Access')));
   const fill = () => table.replaceChildren(heading, ...teamGroups());
   fill();
-  return [requestsBlock(), alarmBlock(),
+  return [requestsBlock(), reportsBlock(), alarmBlock(),
     el('div', { className: 'head' },
       el('div', {}, el('h1', {}, `${live} of ${data.users.length} connected`), el('p', {}, `${plural(data.proxies.length, 'IP')}, ${plural(free, 'free place')}, ${plural(data.proxies.filter((p) => p.isBackup).length, 'backup')}`)),
       el('div', { className: 'tools' },
@@ -641,7 +656,7 @@ function alertsBlock() {
   const here = phones.some((p) => p.endpoint === thisPhone);
   const iphone = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
   return el('section', { className: 'panel' }, el('h2', {}, 'Phone alerts'),
-    el('p', {}, 'Get a message when someone asks for access, an IP fails or recovers, or the gateway stops. Open this page on your phone and turn alerts on there.'),
+    el('p', {}, 'Get a message when someone asks for access or reports a problem, an IP fails or recovers, or the gateway stops. Open this page on your phone and turn alerts on there.'),
     iphone && el('p', {}, el('b', {}, 'On iPhone: '), 'tap Share, then Add to Home Screen, and open Node Connect from there first.'),
     phones.length ? el('ul', { className: 'laptops' }, phones.map((p) => el('li', {},
       el('span', {}, el('b', {}, p.name), p.endpoint === thisPhone && ' (this device)'),
@@ -687,7 +702,7 @@ const settingsPage = () => [el('div', { className: 'head' }, el('h1', {}, 'Setti
 
 function draw() {
   const typing = ['search', 'site-search'].includes(document.activeElement?.id) ? [document.activeElement.id, document.activeElement.selectionStart] : null;
-  const waiting = pending().length;
+  const waiting = pending().length + data.reports.length;
   document.title = waiting ? `(${waiting}) Node Connect admin` : 'Node Connect admin';
   root.replaceChildren(el('div', { className: 'shell' },
     el('nav', { className: 'top', 'aria-label': 'Main' }, el('b', {}, 'Node Connect'),

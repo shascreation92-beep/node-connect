@@ -2,6 +2,7 @@ import { createSession, encrypt, sameSecret, sha256, validSession } from './cryp
 import { alertInfo } from './alerts.js';
 import { gatewayInfo } from './gateway.js';
 import { HttpError, body, json, text, throttle, whole } from './http.js';
+import { listReports } from './reports.js';
 import { getSettings, logEntry as log, setSetting } from './settings.js';
 
 const SESSION_SECONDS = 12 * 3600;
@@ -56,7 +57,7 @@ export async function state(request, env) {
   const { origin } = new URL(request.url);
   if ((await getSettings(env, 'public_url')).public_url !== origin) await setSetting(env, 'public_url', origin).run();
 
-  const [users, devices, proxies] = await env.DB.batch([
+  const [users, devices, proxies, reports] = await env.DB.batch([
     env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
     env.DB.prepare(
       `SELECT id, user_id AS userId, email, name, code, status, app_version AS version, connected, exit_ip AS exitIp,
@@ -69,8 +70,9 @@ export async function state(request, env) {
               max_users AS maxUsers, enabled, is_backup AS isBackup, health, latency, seen_country AS seenCountry, checked_at AS checkedAt, site_test AS siteTest, expires_on AS expiresOn, created_at AS createdAt
          FROM proxies ORDER BY created_at, label`,
     ),
+    listReports(env),
   ]);
-  return json({ now: Date.now(), users: users.results, devices: devices.results, proxies: proxies.results });
+  return json({ now: Date.now(), users: users.results, devices: devices.results, proxies: proxies.results, reports: reports.results });
 }
 
 export async function extras(env) {
@@ -159,6 +161,7 @@ export async function deleteUser(env, id) {
     env.DB.prepare('DELETE FROM devices WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM days WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM blocks WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM reports WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
     log(env, `Deleted ${user.name} (${user.email})`),
   ]);

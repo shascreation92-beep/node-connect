@@ -4,6 +4,7 @@ import * as device from './device.js';
 import * as gateway from './gateway.js';
 import { runChecks, testSites } from './health.js';
 import { HttpError, json } from './http.js';
+import { closeReport } from './reports.js';
 import { bumpVersion } from './settings.js';
 import * as websites from './websites.js';
 
@@ -11,6 +12,7 @@ const routes = [
   ['POST', /^\/api\/device\/register$/, device.register],
   ['POST', /^\/api\/device\/check-in$/, device.checkIn],
   ['POST', /^\/api\/device\/forget$/, device.forget],
+  ['POST', /^\/api\/device\/report$/, device.report],
   ['POST', /^\/api\/gateway\/sync$/, gateway.sync],
   ['POST', /^\/api\/admin\/login$/, admin.login],
   ['POST', /^\/api\/admin\/logout$/, admin.logout],
@@ -26,6 +28,7 @@ const adminRoutes = [
   ['PATCH', /^\/api\/admin\/gateway$/, gateway.switchGateway],
   ['DELETE', /^\/api\/admin\/gateway$/, (req, env) => gateway.removeGateway(env)],
   ['GET', /^\/api\/admin\/activity$/, (req, env) => admin.activity(env)],
+  ['DELETE', /^\/api\/admin\/reports\/([\w-]+)$/, (req, env, id) => closeReport(env, id)],
   ['POST', /^\/api\/admin\/requests\/([\w-]+)\/approve$/, admin.approve],
   ['POST', /^\/api\/admin\/requests\/([\w-]+)\/reject$/, (req, env, id) => admin.reject(env, id)],
   ['PATCH', /^\/api\/admin\/users\/([\w-]+)$/, admin.updateUser],
@@ -70,7 +73,7 @@ function speedSample() {
 async function route(request, env, ctx) {
   const url = new URL(request.url);
   if (request.method === 'GET' && url.pathname === '/api/ip') {
-    return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '', network: request.cf?.asOrganization || '' });
+    return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '', network: request.cf?.asOrganization || '', networkNumber: request.cf?.asn || 0 });
   }
   if (request.method === 'GET' && url.pathname === '/api/speed') return speedSample();
   if (!env.ADMIN_KEY || !env.APP_SECRET) throw new HttpError(503, 'Setup is not finished. Run "npm run setup" in the server folder.');

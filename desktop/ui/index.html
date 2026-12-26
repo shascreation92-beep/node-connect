@@ -13,6 +13,7 @@
     <span>Node Connect</span>
     <button id="settings-open" type="button">Settings</button>
     <button id="privacy-open" type="button">Privacy</button>
+    <button id="help-open" type="button" hidden>Help</button>
   </header>
   <div id="top" aria-live="polite"></div>
   <main id="sheet"></main>
@@ -33,6 +34,21 @@
     <h2 id="privacy-title" tabindex="-1" autofocus>Privacy and terms</h2>
     <div class="scroll" id="privacy-text"></div>
     <div class="actions"><button id="privacy-close" class="main" type="button">Got it</button></div>
+  </dialog>
+  <dialog id="help" aria-labelledby="help-title">
+    <h2 id="help-title">Report a problem</h2>
+    <form id="help-form">
+      <label for="help-note">What went wrong?</label>
+      <textarea id="help-note" maxlength="500" rows="3" placeholder="Vinted does not open"></textarea>
+      <p class="hint">Your admin also gets these details:</p>
+      <dl class="scroll" id="help-facts"></dl>
+      <p class="error" id="help-error" role="alert" hidden></p>
+      <div class="actions"><button id="help-send" class="main" type="submit">Send to admin</button><button id="help-cancel" class="other" type="button">Cancel</button></div>
+    </form>
+    <div id="help-sent" hidden>
+      <p>Sent. Your admin can see it now.</p>
+      <div class="actions"><button id="help-done" class="main" type="button">Done</button></div>
+    </div>
   </dialog>
   <script src="land.js"></script>
   <script src="scene.js"></script>

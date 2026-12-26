@@ -73,19 +73,23 @@ const address = (ip) => figures(addressLines(ip), ip, ip.includes(':') ? 'long' 
 
 // ---- This laptop's own network ----
 const KINDS = { wifi: 'Wi-Fi', cable: 'Cable', mobile: 'Mobile data', other: 'Network' };
-const SHORT = [[/pakistan telecom/i, 'PTCL'], [/nayatel/i, 'Nayatel'], [/transworld/i, 'Transworld'], [/storm\s?fiber|cyber internet/i, 'StormFiber'], [/pmcl|jazz|mobilink|pakistan mobile/i, 'Jazz'], [/telenor/i, 'Telenor'], [/zong|cmpak/i, 'Zong'], [/ufone/i, 'Ufone'], [/wateen/i, 'Wateen'], [/special communication/i, 'SCO']];
-// Registered company names are long. People know the short one.
-const providerName = (name) => SHORT.find(([pattern]) => pattern.test(name))?.[1]
-  || name.replace(/[,\s]*(\(?(pvt|private)\.?\)?|ltd\.?|limited|inc\.?|llc|plc|corporation|company)\b[.)]*/gi, '').trim().slice(0, 28);
 function networkRows(s) {
   if (!s.network) return [];
   if (!s.network.online) return [['Network', 'No internet', { className: 'bad' }]];
   const kind = KINDS[s.network.kind];
   return [['Network', s.network.name && kind ? `${s.network.name}, ${kind}` : s.network.name || kind || 'Checking'],
-    s.provider ? ['Internet from', providerName(s.provider)] : null];
+    s.provider ? ['Internet from', s.provider] : null];
+}
+
+// ---- The UK address, as the server's own check last saw it ----
+const HEALTH = { ok: ['working', 'good'], slow: ['slow', 'fair'], country: ['wrong country', 'fair'], down: ['not working', 'bad'] };
+function ukRow(s) {
+  const [word, className] = HEALTH[s.health] || [];
+  return ['Your UK address', word ? `${s.label}, ${word}` : s.label || 'Ready', { className: className || '' }];
 }
 
 // ---- Building blocks ----
+const status = (text, kind) => el('p', { className: `status ${kind}` }, el('i', { ariaHidden: 'true' }), text);
 const say = (text) => el('h1', { className: 'say' }, text);
 const title = (text) => { lastLines = []; return el('h1', { className: 'title' }, text); };
 const note = (...parts) => el('p', {}, parts);
@@ -139,8 +143,8 @@ function emailForm(s) {
 }
 
 const speedTiles = () => el('dl', { className: 'speeds' },
-  el('div', { className: 'glass' }, el('canvas', { id: 'down-graph', ariaHidden: 'true' }), el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, '0'), el('small', {}, 'Mbps'))),
-  el('div', { className: 'glass' }, el('canvas', { id: 'up-graph', ariaHidden: 'true' }), el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, '0'), el('small', {}, 'Mbps'))));
+  el('div', { className: 'glass' }, el('canvas', { id: 'down-graph', ariaHidden: 'true' }), el('dt', {}, 'Download'), el('dd', {}, el('span', { id: 'down' }, 'Idle'), el('small', { hidden: true }, 'Mbps'))),
+  el('div', { className: 'glass' }, el('canvas', { id: 'up-graph', ariaHidden: 'true' }), el('dt', {}, 'Upload'), el('dd', {}, el('span', { id: 'up' }, 'Idle'), el('small', { hidden: true }, 'Mbps'))));
 
 function speedTestButton() {
   return el('button', {
@@ -183,19 +187,20 @@ const screens = {
   declined: (s) => ['broken', 'trouble', [title('Your request was declined')], [note('Speak to your admin. If they agree, ask again.'), facts(['Email', s.email]), actions(button('Ask again', 'main', 'signOut'))]],
   off: (s) => ['idle', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
   no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
-  ready: (s) => ['idle', 'field', s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [title('Not connected')], [
+  ready: (s) => ['idle', 'field', [status('Not connected', 'idle'), ...(s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [])], [
     s.network && speedTiles(),
-    facts(...networkRows(s), ['Your UK address', s.label || 'Ready'], ['Top speed', speedTestButton()]),
+    facts(...networkRows(s), ukRow(s), ['Top speed', speedTestButton()]),
     s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
+      : s.health === 'down' ? note('Your UK address failed its last check. Your admin can see this. You can still try to connect.')
       : s.firstTime && note('Connect switches every browser and app. The first time, Windows asks for permission. Choose Yes.'),
     actions(button('Connect', 'main', 'connect'))]],
-  connecting: (s) => ['sending', 'field', s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [title('Connecting')], [
+  connecting: (s) => ['sending', 'field', [status('Connecting', 'busy'), ...(s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [])], [
     s.laptopState === 'permission' ? note('Windows is asking for permission. Choose Yes in its window.') : null,
     facts(
       ['Your UK address', s.ip ? 'Working' : s.label || 'Checking', { className: s.ip ? 'good' : '' }],
       ['This laptop', s.laptopState === 'permission' ? 'Waiting for permission' : s.ip ? 'Switching now' : 'Next', { className: s.ip || s.laptopState === 'permission' ? 'fair' : '' }]),
     actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
-  connected: (s) => ['live', 'live', [say(`This laptop is seen in ${countryName(s.country)}`), s.ip ? address(s.ip) : title('Connected')], [
+  connected: (s) => ['live', 'live', [status('Connected', 'on'), say(`Websites see you in ${countryName(s.country)}`), s.ip && address(s.ip)].filter(Boolean), [
     speedTiles(),
     facts(
       ['Response time', 'Measuring', { id: 'ping' }],
@@ -212,7 +217,8 @@ const screens = {
       ['Server', s.problem === 'server' ? 'Not answering' : 'Working', { className: s.problem === 'server' ? 'bad' : 'good' }],
       ['UK address', status, { className: { server: '', laptop: 'good' }[s.problem] ?? 'bad' }],
       ['This laptop', laptopClosed(s) ? 'Paused, your address is hidden' : 'On your normal internet'], ['Next try', 'Now', { id: 'next-try' }]),
-    actions(button(laptopClosed(s) ? 'Use my normal internet' : 'Stop trying', 'other', 'disconnect'))]];
+    actions(button(laptopClosed(s) ? 'Use my normal internet' : 'Stop trying', 'other', 'disconnect'),
+      el('button', { className: 'other', type: 'button', onclick: openHelp }, 'Report'))]];
   },
   unconfigured: () => ['idle', 'field', [title('This copy is not set up')], [note('Ask your admin for the latest download link.')]],
 };
@@ -226,6 +232,7 @@ function render(next) {
   const signedIn = !['welcome', 'unconfigured'].includes(next.phase);
   $('account').textContent = signedIn ? next.email : 'Not signed in';
   $('sign-out').hidden = !signedIn;
+  $('help-open').hidden = ['welcome', 'unconfigured', 'waiting', 'declined', 'starting'].includes(next.phase);
   $('privacy-open').classList.toggle('recorded', next.recorded);
   $('privacy-open').title = next.recorded ? 'Your admin can see website names while you are connected' : '';
   // It opens by itself once, so people know before their website names are seen.
@@ -233,7 +240,7 @@ function render(next) {
 
   const phase = next.configured ? next.phase : 'unconfigured';
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.health, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
@@ -267,11 +274,21 @@ function tick() {
   }
 }
 
+// A large 0 looks like broken internet. After a few quiet seconds it says Idle.
+const quiet = { down: 0, up: 0 };
+function showSpeed(id, value) {
+  const text = megabits(value);
+  quiet[id] = text === '0' ? quiet[id] + 1 : 0;
+  const idle = quiet[id] > 2;
+  $(id).textContent = idle ? 'Idle' : text;
+  $(id).nextSibling.hidden = idle;
+}
+
 window.app.onStats((stats) => {
   if (!$('down')) return;
   Scene.sample(stats.down, stats.up);
-  $('down').textContent = megabits(stats.down);
-  $('up').textContent = megabits(stats.up);
+  showSpeed('down', stats.down);
+  showSpeed('up', stats.up);
   if (!$('ping')) return; // before connecting there is only the speed
   const [text, className] = quality(stats.ping);
   Object.assign($('ping'), { textContent: text, className });
@@ -284,6 +301,7 @@ const privacy = (recorded) => [
     recorded ? 'The names of websites opened while connected, like example.com, with the time and how much data they used. Kept for 14 days.'
       : 'Website names are not recorded right now. If your admin turns this on, this page opens by itself to tell you.',
     'Your email, this laptop’s name and its app version.',
+    'Problem reports you send. The Help page shows everything in a report before you send it.',
     'When the app was last online, whether it is connected, its UK address, its speed and how much data it used.']],
   ['Your admin cannot see', [
     'Pages, searches, messages, passwords or files.',
@@ -304,6 +322,42 @@ function openPrivacy() {
 $('privacy-open').onclick = openPrivacy;
 $('privacy-close').onclick = () => $('privacy').close();
 $('privacy').onclose = () => { if (state.recorded && !state.privacySeen) act('privacySeen'); };
+
+// ---- Help ----
+let helpFacts = [];
+async function openHelp() {
+  const { result = [] } = await window.app.do('problemFacts');
+  helpFacts = result;
+  $('help-form').hidden = false;
+  $('help-sent').hidden = true;
+  $('help-error').hidden = true;
+  $('help-facts').replaceChildren(...result.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value))));
+  $('help').showModal();
+}
+$('help-open').onclick = openHelp;
+$('help-cancel').onclick = () => $('help').close();
+$('help-done').onclick = () => $('help').close();
+$('help-form').onsubmit = async (event) => {
+  event.preventDefault();
+  $('help-send').disabled = true;
+  $('help-send').textContent = 'Sending';
+  const { error } = await act('reportProblem', { note: $('help-note').value.trim(), facts: helpFacts });
+  $('help-send').disabled = false;
+  $('help-send').textContent = 'Send to admin';
+  $('help-error').textContent = error || '';
+  $('help-error').hidden = !error;
+  if (error) return;
+  $('help-note').value = '';
+  $('help-form').hidden = true;
+  $('help-sent').hidden = false;
+  $('help-done').focus();
+};
+
+// Closing a page gives the focus back to its button. After a mouse click that would leave a stray outline.
+let byMouse = false;
+addEventListener('pointerdown', () => { byMouse = true; }, true);
+addEventListener('keydown', () => { byMouse = false; }, true);
+document.querySelectorAll('dialog').forEach((dialog) => dialog.addEventListener('close', () => { if (byMouse) document.activeElement?.blur(); }));
 
 let confirming = false;
 $('settings-open').onclick = () => {

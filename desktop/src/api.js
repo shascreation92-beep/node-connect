@@ -1,4 +1,5 @@
 const https = require('node:https');
+const { providerName } = require('./provider');
 
 const TIMEOUT = 15_000;
 
@@ -66,7 +67,7 @@ function createApi(baseUrl, getGateway = () => null) {
     ipUrl: `${baseUrl}/api/ip`,
     speedUrl: `${baseUrl}/api/speed`,
     own: () => fetch(`${baseUrl}/api/ip`, { signal: AbortSignal.timeout(TIMEOUT) }).then((r) => r.json())
-      .then((r) => ({ ip: String(r.ip || ''), provider: String(r.network || '') })),
+      .then((r) => ({ ip: String(r.ip || ''), provider: providerName(String(r.network || ''), r.networkNumber) })),
     // Megabits per second on the normal internet.
     async testOwn() {
       const response = await fetch(`${baseUrl}/api/speed`, { signal: AbortSignal.timeout(60_000) });
@@ -83,6 +84,7 @@ function createApi(baseUrl, getGateway = () => null) {
     },
     register: (data) => post('/api/device/register', data),
     checkIn: (token, data) => post('/api/device/check-in', data, token),
+    report: (token, data) => post('/api/device/report', data, token),
     forget: (token) => post('/api/device/forget', {}, token),
   };
 }

@@ -8,7 +8,7 @@ const SYNC_EVERY = 10_000;
 const TRUST_LIST_FOR = 30 * 60_000; // if the main server goes quiet, stop after this long
 const MAX_PER_LAPTOP = 400;
 const MAX_BODY = 20_000;
-const FORWARDED = new Set(['/api/device/register', '/api/device/check-in', '/api/device/forget']);
+const FORWARDED = new Set(['/api/device/register', '/api/device/check-in', '/api/device/forget', '/api/device/report']);
 
 function createGateway({ panelUrl, key, publicHost, cert, privateKey, syncEvery = SYNC_EVERY, trustListFor = TRUST_LIST_FOR, log = console.log }) {
   let version = '';

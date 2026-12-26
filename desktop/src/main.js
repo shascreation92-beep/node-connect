@@ -8,6 +8,7 @@ const { Forwarder } = require('./forwarder');
 const { Laptop } = require('./laptop');
 const { createMeter } = require('./meter');
 const { Network } = require('./network');
+const { describe } = require('./problem');
 const { createStore } = require('./store');
 
 const UPDATE_CHECK_EVERY = 2 * 60 * 60 * 1000;
@@ -107,6 +108,9 @@ const notify = (title, body, always = false) => {
   note.show();
 };
 
+let lastPing = null; // the last response time on screen
+const problemFacts = () => describe({ view: controller.view, network: network?.view, failures: forwarder.failures(), ping: lastPing, version: app.getVersion() });
+
 const actions = {
   state: () => {},
   register: (email) => controller.register(String(email)),
@@ -115,6 +119,9 @@ const actions = {
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
   failures: () => forwarder.failures(),
+  problemFacts,
+  // Exactly what was on screen is sent.
+  reportProblem: ({ note, facts }) => controller.reportProblem(String(note).slice(0, 500), facts),
   privacySeen: () => controller.seePrivacy(),
   openAtLogin: (on) => app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hidden'] }),
   installUpdate: () => {
@@ -177,8 +184,11 @@ async function start() {
   meter = createMeter({ controller, forwarder, speedUrl: api.speedUrl, testOwn: api.testOwn });
   setInterval(async () => {
     if (!window?.isVisible()) return;
-    if (controller.view.phase === 'connected') window.webContents.send('stats', await meter.read());
-    else if (network) window.webContents.send('stats', network.speed);
+    if (controller.view.phase === 'connected') {
+      const stats = await meter.read();
+      lastPing = stats.ping;
+      window.webContents.send('stats', stats);
+    } else if (network) window.webContents.send('stats', network.speed);
   }, 1000);
   nativeTheme.on('updated', refresh);
   controller.on('recorded', () => notify('Your admin can see website names', 'While you are connected, your admin can see which websites this laptop opens. Disconnect for personal use.', true));

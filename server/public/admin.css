@@ -173,3 +173,12 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
   .top { overflow-x: auto; } .top > * { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }
+
+.reports { margin-bottom: 26px; }
+.reports > ul { list-style: none; padding: 0; margin-top: 8px; }
+.reports li { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.5fr) auto; gap: 14px 30px; align-items: start; padding: 16px 0; border-top: 1px solid var(--line); }
+.reports li:last-child { padding-bottom: 0; }
+.reports p { color: var(--ink); overflow-wrap: anywhere; } .reports .row { margin: 0; }
+.reports dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.reports dt { color: var(--muted); } .reports dd { margin: 0; font-weight: 600; text-align: right; } .reports :is(dt, dd) { overflow-wrap: anywhere; }
+@media (max-width: 900px) { .reports li { grid-template-columns: 1fr; } }
