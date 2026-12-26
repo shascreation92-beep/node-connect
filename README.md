@@ -62,6 +62,10 @@ Turn on alerts under **Settings** on each phone that should get them. On iPhone,
 
 It uses [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), unchanged and with its license included in the app folder. `engine/build.sh` pins the exact version. Every release is first tested on a real Windows computer for ways around it.
 
+## Price on the first screen
+
+New people see a price and what they get before they enter their email. Change it in the panel under **Settings**, **Price in the app**, or enter 0 to hide it. The app does not take payments.
+
 ## More than one country
 
 Add IPs in another country under **Add IPs** and everyone sees a **Country** choice in the app, before they press Connect.

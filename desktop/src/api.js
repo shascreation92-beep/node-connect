@@ -68,6 +68,7 @@ function createApi(baseUrl, getGateway = () => null) {
     speedUrl: `${baseUrl}/api/speed`,
     own: () => fetch(`${baseUrl}/api/ip`, { signal: AbortSignal.timeout(TIMEOUT) }).then((r) => r.json())
       .then((r) => ({ ip: String(r.ip || ''), provider: providerName(String(r.network || ''), r.networkNumber) })),
+    offer: () => fetch(`${baseUrl}/api/offer`, { signal: AbortSignal.timeout(TIMEOUT) }).then((r) => (r.ok ? r.json() : null)),
     // Megabits per second on the normal internet.
     async testOwn() {
       const response = await fetch(`${baseUrl}/api/speed`, { signal: AbortSignal.timeout(60_000) });

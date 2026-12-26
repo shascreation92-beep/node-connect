@@ -41,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '', health: 'new', countries: [],
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '', health: 'new', countries: [], offer: null,
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -57,6 +57,13 @@ class Controller extends EventEmitter {
 
   start() {
     if (this.store.get('token')) this.#soon();
+    else this.#loadOffer();
+  }
+
+  // The price and what people get, for someone who has no access yet. It works without, too.
+  async #loadOffer() {
+    const offer = await this.api.offer().catch(() => null);
+    if (offer && !this.#closed && this.view.phase === 'welcome') this.#set({ offer });
   }
 
   close() {
@@ -200,6 +207,7 @@ class Controller extends EventEmitter {
     this.store.set({ token: '', code: '', wanted: false, gateway: null, toldRecorded: false, privacySeen: false });
     Object.assign(this.view, { recorded: false, privacySeen: false });
     this.#set({ phase: 'welcome', name: '', label: '', code: '', problem: '', warning: '', offline: false });
+    this.#loadOffer();
   }
 
   #stopTraffic() {

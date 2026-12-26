@@ -162,8 +162,26 @@ const button = (label, className, action) => el('button', {
   },
 }, label);
 
+const either = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words.at(-1)}`);
+const TIMES = { month: 'a month', year: 'a year', once: 'one time' };
+// Every line has to be something the app really does.
+function offerBlock({ price = 0, period = '', pay = '', countries = [], recorded = false } = {}) {
+  const where = either(countries.map(land)) || 'work';
+  return el('section', { className: 'offer' },
+    price > 0 && el('p', { className: 'price' }, el('b', {}, `$${price}`), TIMES[period] && el('span', {}, TIMES[period])),
+    el('h2', {}, 'Why Node Connect'),
+    el('ul', {}, [
+      `The same ${where} address every time`,
+      'Covers every browser and app',
+      'Hides your own address if the line drops',
+      'Help from your admin inside the app',
+    ].map((line) => el('li', {}, line))),
+    pay && el('p', {}, `To pay: ${pay}`),
+    recorded && el('p', {}, 'Your admin can see website names while you are connected. ', el('button', { className: 'text', type: 'button', onclick: openPrivacy }, 'Read more')));
+}
+
 function emailForm(s) {
-  const input = el('input', { id: 'email', type: 'email', value: s.email, placeholder: 'ali@company.com', autocomplete: 'email', spellcheck: false });
+  const input = el('input', { id: 'email', type: 'email', value: $('email')?.value ?? s.email, placeholder: 'ali@company.com', autocomplete: 'email', spellcheck: false });
   const submit = el('button', { className: 'main', type: 'submit' }, 'Ask for access');
   const error = el('p', { className: 'error', role: 'alert', hidden: true });
   return el('form', {
@@ -229,8 +247,8 @@ const PROBLEMS = {
 // Each screen: [what the route does, colour, what goes in the coloured area, what goes below it].
 const screens = {
   starting: () => ['sending', 'field', [title('Checking your access')], []],
-  welcome: (s) => ['idle', 'field', [title('Get your work address')], [
-    note(s.problem === 'removed' ? 'Your admin removed this laptop. Ask again if you still need access.' : 'Your admin approves this laptop. There is no password.'), emailForm(s)]],
+  welcome: (s) => ['idle', 'field', [title(`Get your ${either((s.offer?.countries || []).map(land)) || 'work'} address`)], [
+    s.problem === 'removed' && note('Your admin removed this laptop. Ask again if you still need access.'), offerBlock(s.offer || {}), emailForm(s)]],
   waiting: (s) => ['sending', 'field', [say('Give your admin this code'), figures([s.code], `Code ${s.code.split('').join(' ')}`, 'code')], [
     facts(['Request', 'Sent', { className: 'good' }], ['Admin approval', s.offline ? 'You are offline' : 'Waiting', { className: s.offline ? 'bad' : 'fair' }], ['Work address', 'Comes after approval'], ['Email', s.email]),
     actions(button('Use a different email', 'other', 'signOut'))]],
@@ -308,7 +326,7 @@ function render(next) {
   }
   document.body.classList.toggle('live', phase === 'connected');
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.health, next.countries, choosing, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.health, next.countries, next.offer, choosing, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
@@ -447,7 +465,7 @@ const privacy = (recorded) => [
     'To leave, open Settings and choose Remove this laptop. To have your records deleted, ask your admin.']],
 ];
 function openPrivacy() {
-  $('privacy-text').replaceChildren(...privacy(state.recorded).map(([heading, lines]) => el('section', {}, el('h3', {}, heading), el('ul', {}, lines.map((line) => el('li', {}, line))))));
+  $('privacy-text').replaceChildren(...privacy(state.recorded || (state.phase === 'welcome' && state.offer?.recorded)).map(([heading, lines]) => el('section', {}, el('h3', {}, heading), el('ul', {}, lines.map((line) => el('li', {}, line))))));
   $('privacy').showModal();
   $('privacy-text').scrollTop = 0;
 }

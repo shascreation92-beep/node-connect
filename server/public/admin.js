@@ -721,7 +721,27 @@ function gatewayBlock() {
           el('button', { className: 'btn danger', onclick: () => confirmGateway('Remove the gateway?', 'Laptops go back to connecting to the proxies directly.', 'Remove', () => api('DELETE', 'gateway'), 'Gateway removed') }, 'Remove')]));
 }
 
-const settingsPage = () => [el('div', { className: 'head' }, el('h1', {}, 'Settings')), extras && el('div', { className: 'panels' }, alertsBlock(), gatewayBlock())];
+const PERIODS = [['', 'Show only the price'], ['month', 'Every month'], ['year', 'Every year'], ['once', 'One time']];
+const priceText = ({ price, period }) => (price ? `$${price}${period === 'once' ? ' one time' : period && ` a ${period}`}` : 'Not shown');
+const offerDialog = () => form({
+  title: 'Price in the app', intro: 'New people see this on the first screen, before they enter their email.',
+  fields: [
+    field('Price in US dollars', el('input', { name: 'price', type: 'number', min: 0, max: 100000, step: 'any', value: extras.offer.price, required: true }), { hint: 'Enter 0 to hide it' }),
+    field('How often', el('select', { name: 'period' }, PERIODS.map(([value, name]) => el('option', { value, selected: value === extras.offer.period }, name)))),
+    field('How to pay', el('input', { name: 'pay', value: extras.offer.pay, maxLength: 120, placeholder: 'Message Faizan on WhatsApp' }), { wide: true, hint: 'Optional. Do not write bank or card numbers here, everyone with the app can read it' }),
+  ],
+  submit: 'Save',
+  async save(values) {
+    await api('PUT', 'offer', { price: Number(values.get('price')), period: values.get('period'), pay: values.get('pay') });
+    return 'Saved. New people see it now';
+  },
+});
+const offerBlock = () => el('section', { className: 'panel' }, el('h2', {}, 'Price in the app'),
+  el('p', {}, 'People see it before they ask for access. The app does not take payments. Approve people after they have paid you.'),
+  el('ul', { className: 'laptops' }, el('li', {}, 'Price', el('b', {}, priceText(extras.offer))), extras.offer.pay && el('li', {}, 'How to pay', el('b', {}, extras.offer.pay))),
+  el('div', { className: 'row' }, el('button', { className: 'btn', onclick: offerDialog }, 'Change')));
+
+const settingsPage = () => [el('div', { className: 'head' }, el('h1', {}, 'Settings')), extras && el('div', { className: 'panels' }, offerBlock(), alertsBlock(), gatewayBlock())];
 
 function draw() {
   const typing = ['search', 'site-search'].includes(document.activeElement?.id) ? [document.activeElement.id, document.activeElement.selectionStart] : null;

@@ -5,6 +5,7 @@ import * as device from './device.js';
 import * as gateway from './gateway.js';
 import { runChecks, testSites } from './health.js';
 import { HttpError, json } from './http.js';
+import { readOffer, saveOffer } from './offer.js';
 import { closeReport } from './reports.js';
 import { bumpVersion } from './settings.js';
 import * as websites from './websites.js';
@@ -27,6 +28,7 @@ const adminRoutes = [
   ['POST', /^\/api\/admin\/phones\/test$/, (req, env) => alerts.testAlert(env)],
   ['DELETE', /^\/api\/admin\/phones\/([\w-]+)$/, (req, env, id) => alerts.removePhone(env, id)],
   ['POST', /^\/api\/admin\/gateway$/, (req, env) => gateway.createGateway(env)],
+  ['PUT', /^\/api\/admin\/offer$/, saveOffer],
   ['PATCH', /^\/api\/admin\/gateway$/, gateway.switchGateway],
   ['DELETE', /^\/api\/admin\/gateway$/, (req, env) => gateway.removeGateway(env)],
   ['GET', /^\/api\/admin\/activity$/, (req, env) => admin.activity(env)],
@@ -77,6 +79,7 @@ async function route(request, env, ctx) {
   if (request.method === 'GET' && url.pathname === '/api/ip') {
     return json({ ip: request.headers.get('cf-connecting-ip') || '', country: request.cf?.country || '', network: request.cf?.asOrganization || '', networkNumber: request.cf?.asn || 0 });
   }
+  if (request.method === 'GET' && url.pathname === '/api/offer') return json(await readOffer(env));
   if (request.method === 'GET' && url.pathname === '/api/speed') return speedSample();
   if (!env.ADMIN_KEY || !env.APP_SECRET) throw new HttpError(503, 'Setup is not finished. Run "npm run setup" in the server folder.');
 

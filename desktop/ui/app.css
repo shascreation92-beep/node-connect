@@ -186,3 +186,15 @@ input[role=switch]:checked::after { translate: 18px; }
 @media (max-height: 640px) { .facts > div { min-height: 34px; } .actions button { min-height: 44px; } }
 @media (prefers-reduced-transparency: reduce) { .glass, dialog { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }
+
+/* What people get and what it costs, before they ask for access. */
+.price { display: flex; align-items: baseline; gap: 8px; }
+.price b { font: 700 34px/1.1 "Space Grotesk"; letter-spacing: -.04em; }
+.price span { font-weight: 600; color: var(--muted); }
+.offer { padding-top: 6px; }
+.offer h2 { margin-top: 5px; font-size: 14.5px; }
+.offer ul { list-style: none; padding: 0; margin-top: 2px; }
+.offer li { position: relative; padding: 3px 0 3px 24px; font-weight: 600; }
+.offer li::before { content: ""; position: absolute; left: 3px; top: 8px; width: 11px; height: 6px; border: solid var(--good); border-width: 0 0 2.5px 2.5px; border-radius: 1px; rotate: -45deg; }
+.offer > p:not(.price) { margin-top: 7px; font-size: 13px; color: var(--muted); }
+.offer .text { padding: 0; }

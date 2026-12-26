@@ -3,6 +3,7 @@ import { alertInfo } from './alerts.js';
 import { assign, countryName, splitCodes } from './countries.js';
 import { gatewayInfo } from './gateway.js';
 import { HttpError, body, json, text, throttle, whole } from './http.js';
+import { readOffer } from './offer.js';
 import { listReports } from './reports.js';
 import { getSettings, logEntry as log, setSetting } from './settings.js';
 
@@ -79,8 +80,8 @@ export async function state(request, env) {
 }
 
 export async function extras(env) {
-  const [alerts, gateway] = await Promise.all([alertInfo(env), gatewayInfo(env)]);
-  return json({ now: Date.now(), alerts, gateway });
+  const [alerts, gateway, offer] = await Promise.all([alertInfo(env), gatewayInfo(env), readOffer(env)]);
+  return json({ now: Date.now(), alerts, gateway, offer });
 }
 
 export async function activity(env) {
