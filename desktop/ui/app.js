@@ -17,13 +17,15 @@ function el(tag, props = {}, ...children) {
 }
 
 const PLACES = {
-  GB: ['Europe/London', 'London'], US: ['America/New_York', 'New York'], CA: ['America/Toronto', 'Toronto'],
-  AU: ['Australia/Sydney', 'Sydney'], DE: ['Europe/Berlin', 'Berlin'], FR: ['Europe/Paris', 'Paris'],
+  GB: ['Europe/London', 'London'], US: ['America/New_York', 'USA'], CA: ['America/Toronto', 'Canada'],
+  AU: ['Australia/Sydney', 'Australia'], DE: ['Europe/Berlin', 'Berlin'], FR: ['Europe/Paris', 'Paris'],
   NL: ['Europe/Amsterdam', 'Amsterdam'], IE: ['Europe/Dublin', 'Dublin'], AE: ['Asia/Dubai', 'Dubai'],
 };
 const place = () => PLACES[state.country] || PLACES.GB;
-const countryName = (code) => ({ GB: 'the UK', US: 'the US', NL: 'the Netherlands', AE: 'the UAE' }[code]
+const countryName = (code) => ({ GB: 'the UK', US: 'the USA', NL: 'the Netherlands', AE: 'the UAE' }[code]
   || new Intl.DisplayNames(['en'], { type: 'region' }).of(code || 'GB'));
+// Short enough for a button or a row.
+const land = (code = state.country) => ({ GB: 'UK', US: 'USA', AE: 'UAE' }[code] || countryName(code).replace(/^the /, ''));
 const localTime = (timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date());
 
 // ---- Numbers ----
@@ -81,15 +83,63 @@ function networkRows(s) {
     s.provider ? ['Internet from', s.provider] : null];
 }
 
-// ---- The UK address, as the server's own check last saw it ----
+// ---- The work address, as the server's own check last saw it ----
 const HEALTH = { ok: ['working', 'good'], slow: ['slow', 'fair'], country: ['wrong country', 'fair'], down: ['not working', 'bad'] };
-function ukRow(s) {
+function addressRow(s) {
   const [word, className] = HEALTH[s.health] || [];
-  return ['Your UK address', word ? `${s.label}, ${word}` : s.label || 'Ready', { className: className || '' }];
+  return [`Your ${land()} address`, word ? `${s.label}, ${word}` : s.label || 'Ready', { className: className || '' }];
 }
 
 // ---- Building blocks ----
 const status = (text, kind) => el('p', { className: `status ${kind}` }, el('i', { ariaHidden: 'true' }), text);
+function connectedStatus() {
+  const tick = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  tick.setAttribute('viewBox', '0 0 24 24');
+  tick.setAttribute('aria-hidden', 'true');
+  for (const [tag, props] of [['circle', { cx: 12, cy: 12, r: 10, class: 'ring' }], ['circle', { cx: 12, cy: 12, r: 10, class: 'disc' }], ['path', { d: 'M7 12.4l3.4 3.4L17.2 9', pathLength: 1 }]]) {
+    const part = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(props)) part.setAttribute(key, value);
+    tick.append(part);
+  }
+  return el('p', { className: 'status on' }, tick, 'Connected');
+}
+
+// ---- Choosing a country ----
+let choosing = '';
+async function choose(code) {
+  choosing = code;
+  shown = '';
+  render(state);
+  const { error } = await act('country', code);
+  choosing = '';
+  shown = '';
+  render(state);
+  if (error) $('sheet').querySelector('.actions').before(el('p', { className: 'error', role: 'alert' }, error));
+}
+function countryRow(s) {
+  if (s.countries?.length < 2) return null;
+  const picked = choosing || s.country;
+  if (s.countries.length > 3) {
+    return ['Country', el('select', { ariaLabel: 'Country', disabled: Boolean(choosing), onchange: (e) => choose(e.target.value) },
+      s.countries.map((code) => el('option', { value: code, selected: code === picked }, land(code))))];
+  }
+  return ['Country', el('span', { className: 'pick', role: 'group', ariaLabel: 'Country' }, s.countries.map((code) =>
+    el('button', { type: 'button', ariaPressed: String(code === picked), disabled: Boolean(choosing), onclick: () => code !== picked && choose(code) }, land(code))))];
+}
+
+// ---- The Connect button while it works ----
+// Each part fills only when that step really finished.
+const STEPS = [['', 0.3], ['Switching this laptop', 0.62], ['Confirming', 0.9]];
+let filled = 0;
+function progressButton(s) {
+  const step = !s.ip ? 0 : s.laptopState === 'confirming' ? 2 : 1;
+  const text = s.laptopState === 'permission' ? 'Waiting for permission' : step ? STEPS[step][0] : `Checking your ${land()} IP`;
+  const bar = el('i', { ariaHidden: 'true' });
+  bar.style.width = `${filled * 100}%`;
+  filled = s.laptopState === 'permission' ? 0.08 : STEPS[step][1];
+  requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = `${filled * 100}%`; }));
+  return el('button', { className: 'go', disabled: true }, bar, el('span', {}, text));
+}
 const say = (text) => el('h1', { className: 'say' }, text);
 const title = (text) => { lastLines = []; return el('h1', { className: 'title' }, text); };
 const note = (...parts) => el('p', {}, parts);
@@ -169,9 +219,9 @@ const LAPTOP_PROBLEMS = {
 const laptopClosed = (s) => ['on', 'retrying'].includes(s.laptopState);
 
 const PROBLEMS = {
-  auth: ['Your UK address needs fixing', 'Its sign-in stopped working. Your admin can see this and has to update it.', 'Sign-in rejected'],
-  refused: ['Your UK address is not working', 'It is refusing connections. Your admin can see the problem.', 'Refusing'],
-  unreachable: ['Lost the UK connection', 'You can leave this open. It reconnects by itself.', 'Not answering'],
+  auth: [() => `Your ${land()} address needs fixing`, 'Its sign-in stopped working. Your admin can see this and has to update it.', 'Sign-in rejected'],
+  refused: [() => `Your ${land()} address is not working`, 'It is refusing connections. Your admin can see the problem.', 'Refusing'],
+  unreachable: [() => `Lost the ${land()} connection`, 'You can leave this open. It reconnects by itself.', 'Not answering'],
   laptop: ['This laptop could not switch', 'It is still using your normal internet. It tries again by itself.', 'Working'],
   server: ['Can’t reach the server', 'Check your internet. This carries on by itself once you are back online.', 'Not checked'],
 };
@@ -179,28 +229,28 @@ const PROBLEMS = {
 // Each screen: [what the route does, colour, what goes in the coloured area, what goes below it].
 const screens = {
   starting: () => ['sending', 'field', [title('Checking your access')], []],
-  welcome: (s) => ['idle', 'field', [title('Get your UK work address')], [
+  welcome: (s) => ['idle', 'field', [title('Get your work address')], [
     note(s.problem === 'removed' ? 'Your admin removed this laptop. Ask again if you still need access.' : 'Your admin approves this laptop. There is no password.'), emailForm(s)]],
   waiting: (s) => ['sending', 'field', [say('Give your admin this code'), figures([s.code], `Code ${s.code.split('').join(' ')}`, 'code')], [
-    facts(['Request', 'Sent', { className: 'good' }], ['Admin approval', s.offline ? 'You are offline' : 'Waiting', { className: s.offline ? 'bad' : 'fair' }], ['UK address', 'Comes after approval'], ['Email', s.email]),
+    facts(['Request', 'Sent', { className: 'good' }], ['Admin approval', s.offline ? 'You are offline' : 'Waiting', { className: s.offline ? 'bad' : 'fair' }], ['Work address', 'Comes after approval'], ['Email', s.email]),
     actions(button('Use a different email', 'other', 'signOut'))]],
   declined: (s) => ['broken', 'trouble', [title('Your request was declined')], [note('Speak to your admin. If they agree, ask again.'), facts(['Email', s.email]), actions(button('Ask again', 'main', 'signOut'))]],
   off: (s) => ['idle', 'field', [title('Your access is off')], [note('Your admin turned it off. This screen changes by itself when it is back on.'), facts(['Email', s.email], ['Access', 'Off', { className: 'bad' }])]],
-  no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a UK address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['UK address', 'Waiting', { className: 'fair' }])]],
+  no_ip: (s) => ['sending', 'field', [title('Approved. Your address is next')], [note('Your admin still has to give you a work address. This screen changes by itself.'), facts(['Email', s.email], ['Access', 'Approved', { className: 'good' }], ['Work address', 'Waiting', { className: 'fair' }])]],
   ready: (s) => ['idle', 'field', [status('Not connected', 'idle'), ...(s.ownIp ? [say('Websites see your own address'), address(s.ownIp)] : [])], [
     s.network && speedTiles(),
-    facts(...networkRows(s), ukRow(s), ['Top speed', speedTestButton()]),
+    facts(...networkRows(s), countryRow(s), addressRow(s), ['Top speed', speedTestButton()]),
     s.laptopProblem ? el('p', { className: 'error', role: 'alert' }, LAPTOP_PROBLEMS[s.laptopProblem])
-      : s.health === 'down' ? note('Your UK address failed its last check. Your admin can see this. You can still try to connect.')
+      : s.health === 'down' ? note('This address failed its last check. Your admin can see this. You can still try to connect.')
       : s.firstTime && note('Connect switches every browser and app. The first time, Windows asks for permission. Choose Yes.'),
     actions(button('Connect', 'main', 'connect'))]],
   connecting: (s) => ['sending', 'field', [status('Connecting', 'busy'), ...(s.ownIp ? [say(`Switching to ${countryName(s.country)}`), address(s.ownIp)] : [])], [
     s.laptopState === 'permission' ? note('Windows is asking for permission. Choose Yes in its window.') : null,
     facts(
-      ['Your UK address', s.ip ? 'Working' : s.label || 'Checking', { className: s.ip ? 'good' : '' }],
-      ['This laptop', s.laptopState === 'permission' ? 'Waiting for permission' : s.ip ? 'Switching now' : 'Next', { className: s.ip || s.laptopState === 'permission' ? 'fair' : '' }]),
-    actions(el('button', { className: 'main', disabled: true }, 'Connecting'), button('Cancel', 'other', 'disconnect'))]],
-  connected: (s) => ['live', 'live', [status('Connected', 'on'), say(`Websites see you in ${countryName(s.country)}`), s.ip && address(s.ip)].filter(Boolean), [
+      [`Your ${land()} address`, s.ip ? 'Working' : s.label || 'Checking', { className: s.ip ? 'good' : '' }],
+      ['This laptop', s.laptopState === 'permission' ? 'Waiting for permission' : s.laptopState === 'confirming' ? 'Switched' : s.ip ? 'Switching now' : 'Next', { className: s.laptopState === 'confirming' ? 'good' : s.ip || s.laptopState === 'permission' ? 'fair' : '' }]),
+    actions(progressButton(s), button('Cancel', 'other', 'disconnect'))]],
+  connected: (s) => ['live', 'live', [connectedStatus(), say(`Websites see you in ${countryName(s.country)}`), s.ip && address(s.ip)].filter(Boolean), [
     speedTiles(),
     facts(
       ['Response time', 'Measuring', { id: 'ping' }],
@@ -213,9 +263,9 @@ const screens = {
     actions(button('Disconnect', 'other', 'disconnect'))]],
   problem: (s) => {
     const [heading, text, status] = PROBLEMS[s.problem] || PROBLEMS.unreachable;
-    return ['broken', 'trouble', [title(heading)], [note(text), facts(
+    return ['broken', 'trouble', [title(typeof heading === 'string' ? heading : heading())], [note(text), facts(
       ['Server', s.problem === 'server' ? 'Not answering' : 'Working', { className: s.problem === 'server' ? 'bad' : 'good' }],
-      ['UK address', status, { className: { server: '', laptop: 'good' }[s.problem] ?? 'bad' }],
+      [`${land()} address`, status, { className: { server: '', laptop: 'good' }[s.problem] ?? 'bad' }],
       ['This laptop', laptopClosed(s) ? 'Paused, your address is hidden' : 'On your normal internet'], ['Next try', 'Now', { id: 'next-try' }]),
     actions(button(laptopClosed(s) ? 'Use my normal internet' : 'Stop trying', 'other', 'disconnect'),
       el('button', { className: 'other', type: 'button', onclick: openHelp }, 'Report'))]];
@@ -223,9 +273,10 @@ const screens = {
   unconfigured: () => ['idle', 'field', [title('This copy is not set up')], [note('Ask your admin for the latest download link.')]],
 };
 
+let landing = false; // the light is coming down
+let landed = false;
 function render(next) {
   state = next;
-  document.body.classList.toggle('live', next.phase === 'connected');
   $('update').hidden = next.update !== 'ready';
   $('open-at-login').checked = next.openAtLogin;
   $('version').textContent = next.version;
@@ -239,13 +290,36 @@ function render(next) {
   if (next.recorded && !next.privacySeen && !document.querySelector('dialog[open]')) openPrivacy();
 
   const phase = next.configured ? next.phase : 'unconfigured';
+  // The light is still on its way. It lands first, in under a second, and then the screen changes.
+  if (landing && phase === 'connected') return;
+  if (phase === 'connected' && lastPhase === 'connecting' && !landed) {
+    landing = true;
+    const bar = document.querySelector('.go i');
+    if (bar) bar.style.width = '100%';
+    Scene.land().then((full) => {
+      landing = false;
+      landed = true;
+      arrival = full ? HOLD : 0;
+      render(state);
+      landed = false;
+      arrival = 0;
+    });
+    return;
+  }
+  document.body.classList.toggle('live', phase === 'connected');
   // Redraw only when something visible changed, so typing, focus and live numbers are never interrupted.
-  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.health, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
+  const key = JSON.stringify([phase, next.code, next.ip, phase !== 'connected' && next.ownIp, next.country, next.exitCountry, next.label, next.health, next.countries, choosing, next.problem, next.warning, next.offline, next.firstTime, next.network, next.provider, next.laptopState, next.laptopProblem]);
   if (key === shown) return;
   const hadFocus = $('sheet').contains(document.activeElement);
   shown = key;
-  if (phase !== lastPhase) speedTest = ''; // the UK and the normal internet have different speeds
+  const same = phase === lastPhase;
+  const cameFrom = lastPhase;
+  if (!same) speedTest = ''; // the work address and the normal internet have different speeds
+  if (phase !== 'connecting') filled = 0;
   lastPhase = phase;
+  // Lines settle in only on a new screen, not each time a word changes.
+  for (const id of ['top', 'sheet']) $(id).classList.toggle('settled', same);
+  const old = { pane: $('sheet').querySelector('.pane')?.offsetHeight, tiles: $('sheet').querySelector('.speeds') };
   const [mode, colour, top, sheet] = screens[phase](next);
   document.body.dataset.phase = phase;
   $('top').replaceChildren(...top);
@@ -255,11 +329,54 @@ function render(next) {
   $('sheet').replaceChildren(...tiles, ...(rest.length ? [el('section', { className: 'pane glass' }, rest)] : []));
   document.querySelectorAll('#top > *, #sheet .pane > :not(form, .facts), #sheet form > *, .facts > div').forEach((node, i) => node.style.setProperty('--i', i));
   labelRoute();
+  if (!same && MOVING.includes(phase) && MOVING.includes(cameFrom)) morph(old, arrival);
   Scene.show(mode, colour, ...room());
+  if (phase === 'connecting') Scene.progress(filled);
   if (phase === 'welcome') $('email').focus();
   else if (hadFocus) $('sheet').querySelector('.actions button:not(:disabled)')?.focus();
   tick();
 }
+
+// The glass changes size softly between these screens. After a full flight it waits for the camera.
+const MOVING = ['ready', 'connecting', 'connected', 'problem'];
+const HOLD = 1500;
+let arrival = 0;
+function morph(old, delay) {
+  const pane = $('sheet').querySelector('.pane');
+  if (still.matches || !old.pane || !pane) return;
+  const timing = { duration: 580, delay, easing: 'cubic-bezier(.65, 0, .35, 1)', fill: 'both' };
+  const tiles = $('sheet').querySelector('.speeds');
+  const height = pane.offsetHeight;
+  const moves = [pane.animate({ height: [`${old.pane}px`, `${height}px`] }, timing)];
+  pane.classList.add('moving');
+  if (cameUp(old, tiles)) {
+    tiles.classList.add('moving');
+    moves.push(tiles.animate({ height: ['0px', `${tiles.offsetHeight}px`], marginBottom: ['-10px', '0px'], opacity: [0, 1] }, timing));
+  } else if (old.tiles && !tiles) {
+    old.tiles.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+    old.tiles.classList.add('moving');
+    old.tiles.setAttribute('aria-hidden', 'true');
+    $('sheet').prepend(old.tiles);
+    moves.push(old.tiles.animate({ height: [`${old.tiles.offsetHeight}px`, '0px'], marginBottom: ['0px', '-10px'], opacity: [1, 0] }, timing));
+  }
+  if (delay) setTimeout(() => pane.classList.add('shine'), delay + 380);
+  let going = true;
+  const follow = () => {
+    if (!going) return;
+    Scene.room(...room());
+    requestAnimationFrame(follow);
+  };
+  follow();
+  Promise.allSettled(moves.map((move) => move.finished)).then(() => {
+    going = false;
+    if (old.tiles && !tiles) old.tiles.remove();
+    pane.classList.remove('moving');
+    tiles?.classList.remove('moving');
+    moves.forEach((move) => move.cancel());
+    Scene.room(...room());
+  });
+}
+const cameUp = (old, tiles) => tiles && !old.tiles;
 
 // The globe goes between the words at the top and the first glass panel.
 const room = () => [$('top').offsetTop + $('top').offsetHeight, $('sheet').offsetTop];
@@ -274,13 +391,28 @@ function tick() {
   }
 }
 
+// Digits that changed roll over, like on a counter.
+function rollTo(node, text) {
+  const before = node.textContent;
+  if (before === text) return;
+  if (still.matches || /[a-z]/i.test(before + text)) { node.textContent = text; return; }
+  node.replaceChildren(...[...text].map((char, i) => {
+    const old = before[before.length - text.length + i] || '';
+    if (old === char || char === '.') return char;
+    const roll = el('span', { className: 'roll' }, char);
+    roll.dataset.was = old;
+    roll.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 420, delay: i * 30, easing: 'cubic-bezier(.3,.8,.3,1)', fill: 'backwards' });
+    return roll;
+  }));
+}
+
 // A large 0 looks like broken internet. After a few quiet seconds it says Idle.
 const quiet = { down: 0, up: 0 };
 function showSpeed(id, value) {
   const text = megabits(value);
   quiet[id] = text === '0' ? quiet[id] + 1 : 0;
   const idle = quiet[id] > 2;
-  $(id).textContent = idle ? 'Idle' : text;
+  rollTo($(id), idle ? 'Idle' : text);
   $(id).nextSibling.hidden = idle;
 }
 
@@ -302,7 +434,7 @@ const privacy = (recorded) => [
       : 'Website names are not recorded right now. If your admin turns this on, this page opens by itself to tell you.',
     'Your email, this laptop’s name and its app version.',
     'Problem reports you send. The Help page shows everything in a report before you send it.',
-    'When the app was last online, whether it is connected, its UK address, its speed and how much data it used.']],
+    'When the app was last online, whether it is connected, its work address, its speed and how much data it used.']],
   ['Your admin cannot see', [
     'Pages, searches, messages, passwords or files.',
     'Anything you open while disconnected.',
@@ -310,8 +442,8 @@ const privacy = (recorded) => [
   ['Good to know', [
     'Connect covers every browser and app on this laptop. Disconnect for personal use.',
     'Your admin can block websites and turn your access on or off.',
-    'If the UK connection is lost, the internet pauses until it is back or you choose your normal internet.',
-    'The company that provides the UK address carries this traffic. Like any internet company, it can see website names.',
+    'If the connection is lost, the internet pauses until it is back or you choose your normal internet.',
+    'The company that provides the work address carries this traffic. Like any internet company, it can see website names.',
     'To leave, open Settings and choose Remove this laptop. To have your records deleted, ask your admin.']],
 ];
 function openPrivacy() {
@@ -382,6 +514,14 @@ $('sign-out').onclick = async () => {
   $('settings').close();
   await act('signOut');
 };
+
+// The light starts where the button was pressed.
+addEventListener('click', (event) => {
+  const button = event.target.closest?.('.pane .main');
+  if (!button || lastPhase !== 'ready') return;
+  const box = button.getBoundingClientRect();
+  Scene.launch(event.clientX || box.left + box.width / 2, event.clientY || box.top + box.height / 2);
+}, true);
 
 Scene.start();
 setInterval(tick, 1000);

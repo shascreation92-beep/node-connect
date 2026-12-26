@@ -1,4 +1,5 @@
 import { alertPhones } from './alerts.js';
+import { choices, chooseCountry } from './countries.js';
 import { decrypt, matchCode, randomToken, sha256 } from './crypto.js';
 import { HttpError, body, email, json, text, throttle } from './http.js';
 import { gatewayFor } from './gateway.js';
@@ -43,11 +44,12 @@ const bytes = (v) => (Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), MAX_
 async function findDevice(request, env) {
   const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
   const row = token && await env.DB.prepare(
-    `SELECT d.id, d.user_id, d.name, d.status, d.code, d.last_seen, u.enabled AS user_enabled, u.name AS user_name,
+    `SELECT d.id, d.user_id, d.name, d.status, d.code, d.last_seen, u.enabled AS user_enabled, u.name AS user_name, u.blocked_countries,
             p.id AS proxy_id, p.enabled AS proxy_enabled, p.rev, p.label, p.country, p.health, p.checked_at,
             p.protocol, p.host, p.port, p.username, p.password_enc,
             (SELECT value FROM settings WHERE key = 'block_version') AS block_version,
-            (SELECT value FROM settings WHERE key = 'record_sites') AS record_sites
+            (SELECT value FROM settings WHERE key = 'record_sites') AS record_sites,
+            (SELECT value FROM settings WHERE key = 'countries') AS countries
        FROM devices d
        LEFT JOIN users u ON u.id = d.user_id
        LEFT JOIN proxies p ON p.id = u.proxy_id
@@ -98,6 +100,7 @@ export async function checkIn(request, env) {
   const blockRev = device.block_version || '0';
   const reply = { status: 'on', name: device.user_name, rev, label: device.label, country: device.country, record, blockRev };
   reply.health = Date.now() - device.checked_at < HEALTH_FRESH ? device.health : 'new';
+  reply.countries = choices(device.countries, device.blocked_countries, device.country);
   if (input.blockRev !== blockRev) reply.blocks = await blocksFor(env, device.user_id);
   if (input.rev === rev) return json(reply);
 
@@ -113,6 +116,10 @@ export async function checkIn(request, env) {
     };
   }
   return json(reply);
+}
+
+export async function country(request, env) {
+  return chooseCountry(request, env, await findDevice(request, env));
 }
 
 export async function report(request, env, id, ctx) {

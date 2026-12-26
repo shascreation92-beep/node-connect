@@ -129,6 +129,7 @@ dialog form > p { margin-top: 8px; color: var(--muted); }
 .note { margin-bottom: 18px; color: var(--muted); max-width: 80ch; } .note b { color: var(--fair); }
 .tools { flex-wrap: wrap; } .tools select { width: auto; max-width: 190px; } .tools input[type=search] { width: 200px; }
 .team.sites .name { overflow-wrap: anywhere; }
+.fields .check { display: flex; font-weight: 600; } .fields .row { gap: 10px 22px; margin-top: 8px; }
 .check { display: flex; align-items: center; gap: 9px; font-weight: 600; cursor: pointer; } .check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .ip-head { display: flex; align-items: baseline; gap: 14px; } .ip-head > :last-child { margin-left: auto; } .ip-head .hint { margin: 0; }
 .panel .wait { color: var(--fair); } .panel .grey { color: var(--muted); }

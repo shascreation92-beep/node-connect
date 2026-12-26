@@ -145,7 +145,7 @@ class Forwarder {
     try {
       return JSON.parse(text);
     } catch {
-      throw new ProxyError('unreachable', 'The UK connection did not answer.');
+      throw new ProxyError('unreachable', 'The work address did not answer.');
     }
   }
 
@@ -171,7 +171,7 @@ class Forwarder {
     this.#track(tunnel);
     try {
       await new Promise((resolve, reject) => {
-        const fail = () => reject(new ProxyError('unreachable', 'The UK connection did not answer.'));
+        const fail = () => reject(new ProxyError('unreachable', 'The work address did not answer.'));
         const socket = secure ? tls.connect({ socket: tunnel, servername: target.hostname }) : tunnel;
         socket.on('error', fail);
         const req = http.request({

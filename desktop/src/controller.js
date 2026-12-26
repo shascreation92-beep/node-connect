@@ -41,7 +41,7 @@ class Controller extends EventEmitter {
       phase: store.get('token') ? 'starting' : 'welcome',
       email: store.get('email') || '', code: store.get('code') || '',
       name: '', label: '', country: 'GB', ip: '', ownIp: '', connectedAt: 0, nextTryAt: 0, problem: '', warning: '', offline: false,
-      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '', health: 'new',
+      laptopState: 'off', laptopProblem: '', firstTime: laptop?.isInstalled() === false, recorded: false, privacySeen: store.get('privacySeen') === true, provider: '', health: 'new', countries: [],
     };
     laptop?.on('change', () => this.#laptopChanged());
     forwarder.onProxyError = (error) => {
@@ -309,6 +309,13 @@ class Controller extends EventEmitter {
     }
   }
 
+  // The server remembers the choice and gives this person their own IP in that country.
+  async chooseCountry(country) {
+    if (this.view.phase !== 'ready' || this.#asking) throw new Error('Disconnect first, then choose another country.');
+    await this.api.country(this.store.get('token'), { country });
+    await this.#soon();
+  }
+
   async reportProblem(note, facts) {
     const token = this.store.get('token');
     if (!token) throw new Error('Ask for access first.');
@@ -349,7 +356,7 @@ class Controller extends EventEmitter {
 
     this.#applyRules(reply);
     const wasWaiting = this.view.phase === 'waiting';
-    Object.assign(this.view, { label: reply.label, country: reply.country, health: reply.health || 'new' });
+    Object.assign(this.view, { label: reply.label, country: reply.country, health: reply.health || 'new', countries: reply.countries || [] });
     if ('gateway' in reply) this.store.set({ gateway: reply.gateway }); // kept as the backup address
     const proxy = reply.gateway?.on ? { protocol: 'gateway', ...reply.gateway, token: this.store.get('token') } : reply.proxy;
     if (proxy) {

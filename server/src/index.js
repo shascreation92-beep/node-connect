@@ -1,5 +1,6 @@
 import * as admin from './admin.js';
 import * as alerts from './alerts.js';
+import { refreshCountries } from './countries.js';
 import * as device from './device.js';
 import * as gateway from './gateway.js';
 import { runChecks, testSites } from './health.js';
@@ -12,6 +13,7 @@ const routes = [
   ['POST', /^\/api\/device\/register$/, device.register],
   ['POST', /^\/api\/device\/check-in$/, device.checkIn],
   ['POST', /^\/api\/device\/forget$/, device.forget],
+  ['POST', /^\/api\/device\/country$/, device.country],
   ['POST', /^\/api\/device\/report$/, device.report],
   ['POST', /^\/api\/gateway\/sync$/, gateway.sync],
   ['POST', /^\/api\/admin\/login$/, admin.login],
@@ -89,7 +91,7 @@ async function route(request, env, ctx) {
   if (locked) {
     await admin.requireAdmin(request, env);
     const response = await locked.handler(request, env, locked.id);
-    if (request.method !== 'GET') await bumpVersion(env).run(); // the gateway picks up the change
+    if (request.method !== 'GET') await env.DB.batch([bumpVersion(env), refreshCountries(env)]); // the gateway and the apps pick up the change
     return response;
   }
   throw new HttpError(404, 'Not found.');

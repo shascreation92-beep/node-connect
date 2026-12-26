@@ -119,6 +119,7 @@ const actions = {
   signOut: () => controller.signOut(),
   testSpeed: () => meter.test(),
   failures: () => forwarder.failures(),
+  country: (code) => controller.chooseCountry(String(code)),
   problemFacts,
   // Exactly what was on screen is sent.
   reportProblem: ({ note, facts }) => controller.reportProblem(String(note).slice(0, 500), facts),
@@ -168,8 +169,8 @@ async function start() {
   let lastPhase = controller.view.phase;
   controller.on('change', (view) => {
     if (view.phase !== lastPhase) {
-      if (lastPhase === 'connected' && view.phase === 'problem') notify('UK connection lost', 'The internet on this laptop is paused. Reconnecting now.');
-      if (lastPhase === 'connected' && view.phase === 'off') notify('Access turned off', 'Your admin turned off your UK access.');
+      if (lastPhase === 'connected' && view.phase === 'problem') notify('Connection lost', 'The internet on this laptop is paused. Reconnecting now.');
+      if (lastPhase === 'connected' && view.phase === 'off') notify('Access turned off', 'Your admin turned off your access.');
       lastPhase = view.phase;
     }
     refresh();

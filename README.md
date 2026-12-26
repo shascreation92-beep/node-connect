@@ -62,6 +62,15 @@ Turn on alerts under **Settings** on each phone that should get them. On iPhone,
 
 It uses [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0), unchanged and with its license included in the app folder. `engine/build.sh` pins the exact version. Every release is first tested on a real Windows computer for ways around it.
 
+## More than one country
+
+Add IPs in another country under **Add IPs** and everyone sees a **Country** choice in the app, before they press Connect.
+
+- **Each person keeps one IP in each country.** Coming back gives the same IP, so websites see the same address. That place stays taken, so 100 people who use both the UK and the USA need places for 100 in each.
+- **To keep a country from someone,** open **Edit** on that person and untick it.
+- **A failed IP is only replaced by a backup in the same country.** Keep one backup for each country.
+- **If no place is free,** the app says so and the person stays where they were.
+
 ## Websites, blocking and usage
 
 - **Websites** lists the sites each person opened while connected, by name only: never pages, searches, messages or passwords. It is kept for 14 days. You can turn it off or delete it there.

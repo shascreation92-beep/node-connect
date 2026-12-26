@@ -26,6 +26,15 @@ const Scene = (() => {
     -74, 40.7, -71.1, 42.4, -77, 38.9, -79.4, 43.7, -73.6, 45.5, -87.6, 41.9, -83, 42.3, -84.4, 33.7, -80.2, 25.8, -95.4, 29.8, -96.8, 32.8,
     -104.9, 39.7, -112, 33.4, -118.2, 34.1, -122.4, 37.8, -122.3, 47.6, -99.1, 19.4, -74.1, 4.7, -77, -12, -46.6, -23.5, -43.2, -22.9, -58.4, -34.6,
   ];
+  // Where lights come on after landing.
+  const LANDING = {
+    GB: [-0.1, 51.5, -2.2, 53.5, -1.9, 52.5, -4.25, 55.9, -3.2, 55.95, -1.6, 55, -1.5, 53.8, -3, 53.4, -2.6, 51.45, -3.2, 51.5, -1.4, 50.9, 1.3, 52.6, -5.9, 54.6,
+      -2.1, 57.15, -4.2, 57.5, -4.1, 50.4, -0.3, 53.7, -1.15, 52.95, 0.1, 52.2, -3.5, 50.7, -3, 56.5, -5.1, 56.8, -3.9, 51.6, -2.9, 54.9, -0.14, 50.8],
+    US: [-74, 40.7, -71.1, 42.4, -75.2, 40, -77, 38.9, -78.9, 42.9, -80, 40.4, -81.7, 41.5, -83, 42.3, -86.2, 39.8, -87.6, 41.9, -87.9, 43, -93.3, 45, -90.2, 38.6,
+      -94.6, 39.1, -90, 35.1, -86.8, 36.2, -84.4, 33.7, -80.8, 35.2, -78.6, 35.8, -81.7, 30.3, -82.5, 28, -81.4, 28.5, -80.2, 25.8, -90.1, 30, -95.4, 29.8, -96.8, 32.8,
+      -98.5, 29.4, -97.5, 35.5, -104.9, 39.7, -106.6, 35.1, -112, 33.4, -111.9, 40.8, -115.1, 36.2, -117.2, 32.7, -118.2, 34.1, -121.5, 38.6, -122.4, 37.8, -122.7, 45.5, -122.3, 47.6],
+  };
+  const HOLD = 1500; // how long the camera stays after landing
   const land = Uint8Array.from(atob(LAND), (c) => c.charCodeAt(0));
   const canvas = document.getElementById('scene');
   const pen = canvas.getContext('2d');
@@ -56,10 +65,45 @@ const Scene = (() => {
   let frame = 0;
   let pointer = [0, 0]; // where the mouse is, from -1 to 1
   const lean = [0, 0]; // the globe follows it slowly
+  // The flight: a light leaves the button, follows the route and lands. It never runs ahead of
+  // the real connection, it waits on the way until the app says the laptop has arrived.
+  let trip = null;
+  let zoom = 0; // 1 is close to the light
+  let zoomGoal = 0; // softened on the way, so the camera starts and stops gently
+  let near = 0; // closer still for the landing
+  let lit = null; // the lights at the other end: { at, code, bright }
+  let launch = null; // where the button was pressed
+  let slow = 0; // pictures in a row that took too long
+  let shownPlace = null; // glides to another country instead of jumping
+  const spark = document.getElementById('spark');
+  const flame = spark.getContext('2d');
   let focus = 0; // -1 looks towards this laptop, 1 towards the other end
 
   const ease = (t) => 1 - (1 - t) ** 3;
   const limit = (n, a, b) => Math.min(b, Math.max(a, n));
+  const inOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+  // Small notes for this laptop. Storage can be missing, and nothing depends on it.
+  const recall = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+  const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* fine without */ } };
+
+  // A soft round light, painted once for each colour.
+  const sprites = new Map();
+  function glow(on, [x, y], radius, strength, colour) {
+    if (strength <= 0 || radius <= 0) return;
+    if (!sprites.has(colour)) {
+      const sprite = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+      const ink = sprite.getContext('2d');
+      const light = ink.createRadialGradient(32, 32, 0, 32, 32, 32);
+      light.addColorStop(0, colour);
+      light.addColorStop(0.25, faded(colour, 0.42));
+      light.addColorStop(1, faded(colour));
+      ink.fillStyle = light;
+      ink.fillRect(0, 0, 64, 64);
+      sprites.set(colour, sprite);
+    }
+    on.globalAlpha = Math.min(1, strength);
+    on.drawImage(sprites.get(colour), x - radius, y - radius, radius * 2, radius * 2);
+  }
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
   // The same colour, see-through. Fading to plain "transparent" would turn grey on the way.
   const faded = (colour, part = 0) => `rgb(${rgb(colour).join(' ')} / ${part})`;
@@ -160,11 +204,11 @@ const Scene = (() => {
     // A point on the route, lifted off the ground in the middle.
     const along = (t) => {
       const [u, v] = [Math.sin((1 - t) * apart) / Math.sin(apart), Math.sin(t * apart) / Math.sin(apart)];
-      const lift = 1 + Math.min(0.34, apart * 0.3) * Math.sin(Math.PI * t);
+      const lift = 1 + (apart > 1.3 ? 0.17 : Math.min(0.34, apart * 0.3)) * Math.sin(Math.PI * t); // long routes stay lower, clear of the words
       return a.map((n, i) => (n * u + b[i] * v) * lift);
     };
     layout = {
-      key, a, b, lon, lat, radius, along, toward: Math.sign(bx - ax) || 1,
+      key, code: country, a, b, lon, lat, radius, along, toward: Math.sign(bx - ax) || 1,
       cx: width / 2 - ((ax + bx) / 2) * radius, 
       // With little room, the globe sinks behind the glass instead of rising into the words.
       cy: Math.max(base - 60 + lowest * radius, clear + 10 + radius),
@@ -206,7 +250,7 @@ const Scene = (() => {
   }
 
   function addPulses(time) {
-    if (time < nextPulse || still.matches) return;
+    if (time < nextPulse || still.matches || trip) return; // the flight is the only light on the route
     if (mode === 'idle') {
       // A slow hint of what the app does.
       pulses.push({ at: 0, step: 1 / 2600 });
@@ -232,6 +276,112 @@ const Scene = (() => {
     pen.fill();
   }
 
+  // The full flight plays once a day. After that it is a short one, so it never gets in the way.
+  function startTrip(now, u) {
+    const full = !recall('slow') && recall('flight') !== new Date().toDateString();
+    const pressed = launch && now - launch.at < 1500;
+    trip = { u, goal: u, full, start: now + (pressed ? 780 : 0), landAt: 0, landed: 0 };
+    if (!pressed) launch = null;
+    lit = null;
+  }
+
+  function finishTrip(now) {
+    if (!trip || trip.landed || trip.home) return;
+    Object.assign(trip, { u: 1, landed: now });
+    if (trip.full) remember('flight', new Date().toDateString());
+    lit = { at: now, code: country, full: trip.full };
+    nextPulse = now + (trip.full ? 1400 : 500);
+    trip.done?.();
+  }
+
+  function moveTrip(time, gap) {
+    if (trip?.home) {
+      trip.u = trip.from * (1 - inOut((time - trip.start) / 950));
+      if (time - trip.start > 950) trip = null;
+    } else if (trip?.landAt && !trip.landed) {
+      trip.u = trip.from + (1 - trip.from) * inOut((time - trip.landAt) / trip.takes);
+      if (trip.u >= 1) finishTrip(time);
+    } else if (trip && !trip.landed && time > trip.start) {
+      trip.u += (trip.goal - trip.u) * (1 - Math.exp(-gap / 850));
+    }
+    const close = trip?.full && !trip.home && time > trip.start - 300 && (!trip.landed || time - trip.landed < HOLD);
+    zoomGoal += ((close ? 1 : 0) - zoomGoal) * (1 - Math.exp(-gap / 260));
+    zoom += (zoomGoal - zoom) * (1 - Math.exp(-gap / 260));
+    const nearGoal = close ? limit((trip.u - 0.6) / 0.4, 0, 1) : 0;
+    near += (nearGoal - near) * (1 - Math.exp(-gap / 380));
+    if (trip?.landed && time - trip.landed > HOLD && zoom < 0.004) trip = null;
+    if (!trip && zoom < 0.004) zoom = 0;
+    if (lit && time - lit.at > (lit.full ? 4600 : 2400)) lit = null;
+  }
+
+  // The flying light with its tail, and the lights at the other end.
+  function drawTrip(time, tone, map, spot, facing) {
+    const deep = rgb(tone.back).reduce((sum, n) => sum + n, 0) < 400; // on a light background, light has to be violet
+    const [core, tail, city] = deep ? ['#ffffff', '#b096ff', '#ffd68c'] : [tone.accent, tone.accent, tone.city];
+    pen.save();
+    if (deep) pen.globalCompositeOperation = 'lighter';
+    if (trip && !trip.landed && time > trip.start - 120) {
+      const way = trip.home ? 1 : -1; // the tail is behind it
+      for (let i = 40; i >= 0; i--) {
+        const t = trip.u + way * i * 0.0068;
+        const p = t >= 0 && t <= 1 && map.along(t);
+        if (!p || !facing(p)) continue;
+        const k = 1 - i / 40;
+        glow(pen, spot(p), 3 + 13 * k, k * k * 0.42, tail);
+      }
+      const head = map.along(limit(trip.u, 0, 1));
+      if (facing(head)) {
+        const flicker = mode === 'broken' ? 0.35 + 0.65 * Math.abs(Math.sin(time / 130) * Math.sin(time / 410)) : 0.92 + 0.08 * Math.sin(time / 90);
+        const size = 0.7 + zoom * 0.45;
+        glow(pen, spot(head), 46 * size, 0.55 * flicker, tail);
+        glow(pen, spot(head), 17 * size, flicker, core);
+      }
+    }
+    if (lit) {
+      const age = time - lit.at;
+      const flash = age / 1000;
+      if (flash < 1) glow(pen, spot(map.b), 50 + (lit.full ? 230 : 90) * ease(flash), (1 - flash) ** 2 * 0.85, core);
+      const leave = 1 - inOut((age - (lit.full ? 3300 : 1500)) / 1100);
+      const size = 0.42 + zoom * 0.58;
+      const cities = LANDING[lit.code] || PLACES[lit.code] || [];
+      const [homeLon, homeLat] = PLACES[lit.code] || PLACES.GB;
+      const reach = lit.code === 'US' ? 0.024 : 0.085; // seconds for each degree, so a big country takes as long
+      for (let i = 0; i < cities.length; i += 2) {
+        const far = Math.hypot((cities[i] - homeLon) * 0.8, cities[i + 1] - homeLat);
+        const on = ease(limit((flash - 0.1 - far * reach) / 0.45, 0, 1));
+        const p = onGlobe(cities[i], cities[i + 1]);
+        if (!on || dot(p, map.front) < 0.05) continue;
+        const twinkle = 0.78 + 0.22 * Math.sin(time / 210 + i);
+        glow(pen, spot(p), (9 + 13 * (1 - on)) * size, on * twinkle * leave * 0.6, city);
+        glow(pen, spot(p), 3.6 * size, on * leave, deep ? '#fff6e1' : city);
+      }
+    }
+    pen.restore();
+  }
+
+  // From the button to the laptop on the globe, above the glass.
+  function drawLaunch(time, ratio, width, base, target) {
+    const t = launch ? (time - launch.at) / 820 : 2;
+    const active = t < 1.25;
+    if (spark.hidden === active) spark.hidden = !active;
+    if (!active) { launch = null; return; }
+    const [w, h] = [Math.round(width * ratio), Math.round(base * ratio)];
+    if (spark.width !== w || spark.height !== h) Object.assign(spark, { width: w, height: h });
+    flame.setTransform(ratio, 0, 0, ratio, 0, 0);
+    flame.clearRect(0, 0, width, base);
+    const deep = dark.matches;
+    flame.globalCompositeOperation = deep ? 'lighter' : 'source-over';
+    const accent = css('accent');
+    const bend = [Math.max(launch.x, target[0]) + 60, (launch.y + target[1]) / 2];
+    for (let i = 24; i >= 0; i--) {
+      const k = inOut(t) - i * 0.017;
+      if (k < 0 || (k >= 1 && i)) continue;
+      const at = [launch.x, launch.y].map((n, axis) => (1 - k) ** 2 * n + 2 * (1 - k) * k * bend[axis] + k * k * target[axis]);
+      const gone = 1 - limit((t - 1) / 0.25, 0, 1);
+      glow(flame, at, 25 - i * 0.9, (1 - i / 25) * 0.6 * gone, i || !deep ? (deep ? '#b096ff' : accent) : '#ffffff');
+    }
+  }
+
   function drawGlobe(width, base, time, gap, tone) {
     const map = plan(width);
     const age = still.matches ? 1e5 : time - started;
@@ -241,12 +391,37 @@ const Scene = (() => {
     lean[1] += (pointer[1] - lean[1]) * settle;
     focus += ({ idle: -0.35, sending: 0.1, live: 0.5, broken: -0.35 }[mode] - focus) * (still.matches ? 1 : 1 - Math.exp(-gap / 1100));
     const sway = still.matches ? 0 : Math.sin(time / 5200) * 4.5;
+    if (shownPlace && shownPlace.code !== map.code) {
+      // Another country was chosen: the globe turns there, and the route draws itself again.
+      shownPlace = { ...shownPlace, code: map.code, start: { ...shownPlace.now }, at: time };
+      routeAt = time;
+    }
+    const rest = { lon: map.lon, lat: map.lat, radius: map.radius, cx: map.cx, cy: map.cy };
+    const turn = still.matches || !shownPlace?.start ? 1 : inOut((time - shownPlace.at) / 1300);
+    if (turn < 1) {
+      const before = shownPlace.start;
+      const lonWay = ((rest.lon - before.lon + 540) % 360) - 180;
+      for (const key of Object.keys(rest)) rest[key] = before[key] + (key === 'lon' ? lonWay : rest[key] - before[key]) * turn;
+    }
+    shownPlace = { ...shownPlace, code: map.code, now: rest, ...(turn === 1 && { start: null }) };
+
+    const mix = (a, b) => a + (b - a) * zoom;
+    const aim = map.along(trip ? limit(trip.u, 0, 1) : 1);
+    const aimed = aim.map((n) => n / Math.hypot(...aim));
+    const middle = (clear + floor) / 2 + 26;
+    const close = 400 + 300 * near;
+    // Tilted just enough to keep the horizon below the numbers.
+    const tilt = Math.asin(limit(1 - (middle - clear - 16) / close, 0.3, 0.8)) / RAD;
+    const restLon = rest.lon + (1 - arrival) * 150 + sway + focus * 9 * map.toward - lean[0] * 6;
+    const aimLon = ((Math.atan2(aimed[1], aimed[0]) / RAD - restLon + 540) % 360) - 180 + restLon;
     const { right, up, front } = camera(
-      map.lon + (1 - arrival) * 150 + sway + focus * 9 * map.toward - lean[0] * 6,
-      map.lat + (still.matches ? 0 : Math.sin(time / 7100) * 1.4) + lean[1] * 3,
+      mix(restLon, aimLon + 4),
+      mix(rest.lat + (still.matches ? 0 : Math.sin(time / 7100) * 1.4) + lean[1] * 3, Math.asin(aimed[2]) / RAD - tilt),
     );
-    const { radius, cx } = map;
-    const cy = map.cy + (1 - arrival) * 70;
+    map.front = front;
+    const radius = mix(rest.radius, close);
+    const cx = mix(rest.cx, width / 2 - dot(aimed, right) * radius);
+    const cy = Math.max(mix(rest.cy + (1 - arrival) * 70, middle + dot(aimed, up) * radius), zoom ? clear + 8 + radius : 0);
     const spot = (p) => [cx + dot(p, right) * radius, cy - dot(p, up) * radius];
     // Points lifted off the ground stay visible a little beyond the horizon.
     const facing = (p) => dot(p, front) > 0 || Math.hypot(dot(p, right), dot(p, up)) > 1;
@@ -313,7 +488,10 @@ const Scene = (() => {
 
     // Dots and lights make room for the two names.
     const names = [map.a, map.b].map(spot).map(([x, y]) => [limit(x, 44, width - 44), y + 27]);
-    const room = (x, y) => Math.min(...names.map(([nx, ny]) => limit((Math.hypot((x - nx) / 34, (y - ny) / 19) - 0.85) * 3, 0, 1)));
+    // Close up, only the name of the place it landed on is shown.
+    const away = 1 - limit(zoom * 4, 0, 1);
+    const named = [away, trip && trip.u < 0.97 ? away : 1];
+    const room = (x, y) => Math.min(...names.map(([nx, ny], i) => 1 - named[i] * (1 - limit((Math.hypot((x - nx) / 34, (y - ny) / 19) - 0.85) * 3, 0, 1))));
 
     // Land. Dots with the same look are drawn together, which keeps this light on old laptops.
     const groups = new Map();
@@ -378,7 +556,11 @@ const Scene = (() => {
       pen.stroke();
     }
 
-    // The route, with its shadow on the ground.
+    // The route, with its shadow on the ground. Close up, it ends below the numbers.
+    pen.save();
+    pen.beginPath();
+    pen.rect(0, zoom > 0.05 ? clear + 2 : 0, width, base);
+    pen.clip();
     const line = (t0, t1, lifted) => {
       pen.beginPath();
       let open = false;
@@ -439,9 +621,12 @@ const Scene = (() => {
       }
     }
 
+    pen.restore();
+
     const beat = still.matches ? 0.4 : (time % 2600) / 2600;
     const shown = limit((age - 1000) / 500, 0, 1);
-    [[map.a, labels[0], shown], [map.b, labels[1], drawn === 1 ? 1 : 0]].forEach(([place, label, visible], i) => {
+    [[map.a, labels[0], shown], [map.b, labels[1], drawn === 1 ? 1 : 0]].forEach(([place, label, strength], i) => {
+      let visible = strength;
       if (!visible) return;
       const at = spot(place);
       if (mode === 'broken' ? i === 0 : i === (mode === 'live' ? 1 : 0)) {
@@ -460,7 +645,9 @@ const Scene = (() => {
       pen.globalAlpha = visible;
       disc(at, 5);
       const [name, clock] = label;
-      if (!name) return;
+      visible *= named[i];
+      if (!name || !visible) return;
+      pen.globalAlpha = visible;
       const x = limit(at[0], 44, width - 44);
       pen.textAlign = 'center';
       pen.fillStyle = tone.ink;
@@ -471,6 +658,7 @@ const Scene = (() => {
       pen.fillText(clock, x, at[1] + 38);
     });
     pen.globalAlpha = 1;
+    drawTrip(time, tone, map, spot, facing);
     return { a: spot(map.a), b: spot(map.b) };
   }
 
@@ -488,6 +676,7 @@ const Scene = (() => {
     const glide = still.matches ? 1 : 1 - Math.exp(-gap / 260);
     clear += (goal.clear - clear) * glide;
     floor += (goal.floor - floor) * glide;
+    moveTrip(time, gap);
     addPulses(time);
 
     const tone = (name) => ({ back: css(name), ...Object.fromEntries(['ink', 'accent', 'day', 'night', 'city', 'warm', 'cool'].map((part) => [part, css(`${name}-${part}`)])) });
@@ -508,6 +697,7 @@ const Scene = (() => {
     }
     ends = fill(tone(to), gap);
     pen.restore();
+    drawLaunch(time, ratio, width, base, ends.a);
     drawGraph('down', time);
     drawGraph('up', time);
   }
@@ -515,7 +705,15 @@ const Scene = (() => {
   function loop(time) {
     frame = 0;
     // About 30 pictures a second is smooth here and easy on older laptops.
-    if (time - last >= 30) draw(time);
+    if (time - last >= 30) {
+      draw(time);
+      // On a slow laptop the close-up would stutter, so it keeps to the short flight from then on.
+      if (zoom > 0.2) slow = performance.now() - time > 45 ? slow + 1 : Math.max(0, slow - 1);
+      if (slow > 6 && trip?.full) {
+        trip.full = false;
+        remember('slow', '1');
+      }
+    }
     if (!still.matches) wake();
   }
 
@@ -538,6 +736,33 @@ const Scene = (() => {
       nextPulse = started + 2700;
       wake();
     },
+    // The button was pressed here, so the light starts here.
+    launch(x, y) {
+      if (!still.matches) launch = { x, y, at: performance.now() };
+    },
+    // How far the real connection is, from 0 to 1.
+    progress(part) {
+      if (trip && !trip.home) trip.goal = Math.max(trip.u, part);
+    },
+    // Brings the light down. Resolves when it touches the ground, or at once when nothing is flying.
+    land() {
+      if (!trip || trip.home || trip.landed || still.matches || document.hidden) {
+        trip = null;
+        return Promise.resolve(false);
+      }
+      const now = performance.now();
+      const flight = trip;
+      Object.assign(flight, { landAt: now, from: flight.u, takes: 300 + (flight.full ? 750 : 450) * (1 - flight.u) });
+      return new Promise((resolve) => {
+        flight.done = () => resolve(flight.full);
+        setTimeout(() => { if (trip === flight) finishTrip(performance.now()); resolve(flight.full); }, flight.takes + 400); // a sleeping window draws nothing
+      });
+    },
+    // Follows the glass while it changes size.
+    room(textBottom, glassTop) {
+      Object.assign(goal, { clear: textBottom, floor: glassTop });
+      wake();
+    },
     show(nextMode, nextColour, textBottom, glassTop) {
       const now = performance.now();
       Object.assign(goal, { clear: textBottom, floor: glassTop });
@@ -548,6 +773,15 @@ const Scene = (() => {
         changedAt = now;
       }
       if (nextMode !== mode) {
+        if (!still.matches && last) {
+          const connecting = nextMode === 'sending' && nextColour === 'field';
+          if (connecting && document.body.dataset.phase === 'connecting') startTrip(now, mode === 'broken' ? 0.46 : 0);
+          else if (nextMode === 'broken') trip = mode === 'idle' ? null : { u: trip?.u ?? 1, goal: 0.46, full: false, start: now, landAt: 0, landed: 0 };
+          else if (nextMode === 'idle') {
+            trip = mode === 'idle' ? null : { home: true, start: now, u: trip?.u ?? 1, from: trip?.u ?? (mode === 'broken' ? 0.46 : 1) };
+            lit = null;
+          }
+        }
         pulses = [];
         nextPulse = Math.max(nextPulse, now + 250);
         if (nextMode === 'live' || mode === 'live') samples = { down: Array(SAMPLES + 2).fill(0), up: Array(SAMPLES + 2).fill(0) }; // now it measures something else

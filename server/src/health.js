@@ -4,6 +4,7 @@ import { alertPhones } from './alerts.js';
 import { decrypt } from './crypto.js';
 import { HttpError, json } from './http.js';
 import { bumpVersion, getSettings, logEntry, setSetting } from './settings.js';
+import { TAKEN, refreshCountries } from './countries.js';
 import { forgetOldReports } from './reports.js';
 import { forgetOldDays } from './websites.js';
 
@@ -168,13 +169,14 @@ export async function testSites(env, id) {
 const plural = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 // Fills one backup after another until everyone has a place. Each backup is tested first.
+// Only in the same country: websites must never suddenly see people somewhere else.
 async function moveToBackup(env, down, publicUrl) {
   const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE proxy_id = ?').bind(down.id).first();
   if (!n) return { moved: 0, left: 0, names: [] };
   const { results: backups } = await env.DB.prepare(
-    `SELECT p.*, p.max_users - (SELECT COUNT(*) FROM users u WHERE u.proxy_id = p.id) AS free
-       FROM proxies p WHERE p.is_backup = 1 AND p.enabled = 1 AND p.health != 'down' AND p.id != ?
-      ORDER BY p.country = ? DESC, p.health = 'ok' DESC, free DESC`,
+    `SELECT p.*, p.max_users - ${TAKEN} AS free
+       FROM proxies p WHERE p.is_backup = 1 AND p.enabled = 1 AND p.health != 'down' AND p.id != ? AND p.country = ?
+      ORDER BY p.health = 'ok' DESC, free DESC`,
   ).bind(down.id, down.country).all();
 
   let left = n;
@@ -212,7 +214,7 @@ async function record(env, row, result, publicUrl) {
   }
 
   const back = row.health === 'down';
-  const { n } = back ? await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE proxy_id = ?').bind(row.id).first() : { n: 1 };
+  const { n } = back ? await env.DB.prepare(`SELECT ${TAKEN} AS n FROM proxies p WHERE p.id = ?`).bind(row.id).first() : { n: 1 };
   const becomesBackup = back && !n;
   await env.DB.prepare('UPDATE proxies SET fails = 0, checked_at = ?, health = ?, latency = ?, seen_country = ?, is_backup = CASE WHEN ? THEN 1 ELSE is_backup END WHERE id = ?')
     .bind(now, result.health, result.latency, result.country, becomesBackup ? 1 : 0, row.id).run();
@@ -244,7 +246,7 @@ async function checkGateway(env) {
 }
 
 export async function runChecks(env) {
-  await env.DB.batch([forgetOldDays(env), forgetOldReports(env)]);
+  await env.DB.batch([forgetOldDays(env), forgetOldReports(env), refreshCountries(env)]);
   await checkGateway(env);
   const { public_url: publicUrl } = await getSettings(env, 'public_url');
   if (!publicUrl) return; // set the first time the admin opens the panel

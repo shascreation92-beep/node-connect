@@ -71,7 +71,7 @@ async function httpHandshake(socket, read, proxy, host, port) {
   const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(reply)?.[1]);
   // The gateway says what went wrong behind it.
   const reason = proxy.protocol === 'gateway' && /^x-reason: (auth|refused|unreachable)\r?$/im.exec(reply)?.[1];
-  if (reason) throw new ProxyError(reason, 'The UK address behind the gateway failed.');
+  if (reason) throw new ProxyError(reason, 'The work address behind the gateway failed.');
   if (status === 407) throw new ProxyError('auth', 'The proxy rejected its username or password.');
   if (!(status >= 200 && status < 300)) throw new ProxyError('refused', `The proxy refused this site (${status || 'no status'}).`);
 }

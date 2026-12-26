@@ -1,5 +1,6 @@
 import { createSession, encrypt, sameSecret, sha256, validSession } from './crypto.js';
 import { alertInfo } from './alerts.js';
+import { assign, countryName, splitCodes } from './countries.js';
 import { gatewayInfo } from './gateway.js';
 import { HttpError, body, json, text, throttle, whole } from './http.js';
 import { listReports } from './reports.js';
@@ -37,8 +38,9 @@ async function find(env, table, id, label) {
 }
 
 async function seatsLeft(env, proxy, exceptUser = '') {
-  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE proxy_id = ? AND id != ?')
-    .bind(proxy.id, exceptUser).first();
+  const { n } = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM users WHERE proxy_id = ?1 AND id != ?2) + (SELECT COUNT(*) FROM saved_ips WHERE proxy_id = ?1 AND user_id != ?2) AS n`,
+  ).bind(proxy.id, exceptUser).first();
   return proxy.max_users - n;
 }
 
@@ -57,8 +59,8 @@ export async function state(request, env) {
   const { origin } = new URL(request.url);
   if ((await getSettings(env, 'public_url')).public_url !== origin) await setSetting(env, 'public_url', origin).run();
 
-  const [users, devices, proxies, reports] = await env.DB.batch([
-    env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
+  const [users, devices, proxies, reports, saved] = await env.DB.batch([
+    env.DB.prepare('SELECT id, email, name, enabled, proxy_id AS proxyId, device_limit AS deviceLimit, blocked_countries AS blockedCountries, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
     env.DB.prepare(
       `SELECT id, user_id AS userId, email, name, code, status, app_version AS version, connected, exit_ip AS exitIp,
               exit_country AS exitCountry, problem, usage_month AS usageMonth, bytes_up AS up, bytes_down AS down,
@@ -71,8 +73,9 @@ export async function state(request, env) {
          FROM proxies ORDER BY created_at, label`,
     ),
     listReports(env),
+    env.DB.prepare('SELECT user_id AS userId, proxy_id AS proxyId FROM saved_ips'),
   ]);
-  return json({ now: Date.now(), users: users.results, devices: devices.results, proxies: proxies.results, reports: reports.results });
+  return json({ now: Date.now(), users: users.results, devices: devices.results, proxies: proxies.results, reports: reports.results, saved: saved.results });
 }
 
 export async function extras(env) {
@@ -104,7 +107,7 @@ export async function approve(request, env, id) {
       }
       steps.push(env.DB.prepare(`DELETE FROM devices WHERE user_id = ? AND status = 'approved'`).bind(userId));
     }
-    steps.push(env.DB.prepare('UPDATE users SET name = ?, proxy_id = ?, enabled = 1 WHERE id = ?').bind(name, proxy?.id ?? null, userId));
+    steps.push(env.DB.prepare('UPDATE users SET name = ?, enabled = 1 WHERE id = ?').bind(name, userId), ...await assign(env, existing, proxy));
   } else {
     steps.push(env.DB.prepare('INSERT INTO users (id, email, name, proxy_id, created_at) VALUES (?, ?, ?, ?, ?)')
       .bind(userId, device.email, name, proxy?.id ?? null, Date.now()));
@@ -139,17 +142,28 @@ export async function updateUser(request, env, id) {
     next.enabled = input.enabled ? 1 : 0;
     if (next.enabled !== user.enabled) notes.push(`Turned ${next.enabled ? 'on' : 'off'} ${next.name}`);
   }
+  let steps = [];
+  if ('blockedCountries' in input) {
+    const codes = Array.isArray(input.blockedCountries) ? input.blockedCountries : [];
+    if (codes.length > 30 || codes.some((c) => !/^[A-Z]{2}$/.test(c))) throw new HttpError(400, 'Choose the countries again.');
+    next.blocked_countries = [...new Set(codes)].sort().join();
+    if (next.blocked_countries !== user.blocked_countries) {
+      notes.push(codes.length ? `${next.name} cannot choose ${codes.map(countryName).join(', ')}` : `${next.name} can choose every country`);
+      steps.push(...splitCodes(next.blocked_countries).map((c) => env.DB.prepare('DELETE FROM saved_ips WHERE user_id = ? AND country = ?').bind(id, c)));
+    }
+  }
   if ('proxyId' in input && (input.proxyId || null) !== user.proxy_id) {
     const proxy = await proxyWithSeat(env, input.proxyId || null, id);
-    next.proxy_id = proxy?.id ?? null;
+    steps = [...await assign(env, user, proxy), ...steps];
     notes.push(proxy ? `Moved ${next.name} to ${proxy.label}` : `Removed the IP from ${next.name}`);
   }
   if (next.device_limit !== user.device_limit) notes.push(`Set ${next.name}'s laptop limit to ${next.device_limit}`);
   if (next.name !== user.name) notes.push(`Renamed ${user.name} to ${next.name}`);
 
   await env.DB.batch([
-    env.DB.prepare('UPDATE users SET name = ?, enabled = ?, proxy_id = ?, device_limit = ? WHERE id = ?')
-      .bind(next.name, next.enabled, next.proxy_id, next.device_limit, id),
+    env.DB.prepare('UPDATE users SET name = ?, enabled = ?, device_limit = ?, blocked_countries = ? WHERE id = ?')
+      .bind(next.name, next.enabled, next.device_limit, next.blocked_countries, id),
+    ...steps,
     ...notes.map((n) => log(env, n)),
   ]);
   return json({ ok: true });
@@ -162,6 +176,7 @@ export async function deleteUser(env, id) {
     env.DB.prepare('DELETE FROM days WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM blocks WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM reports WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM saved_ips WHERE user_id = ?').bind(id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
     log(env, `Deleted ${user.name} (${user.email})`),
   ]);
@@ -241,7 +256,14 @@ export async function updateProxy(request, env, id) {
   // Laptops only reconnect when the connection itself changed, not for a new label or limit.
   const reconnect = Boolean(secret) || ['protocol', 'host', 'port', 'username'].some((k) => p[k] !== old[k]);
 
+  // An IP that moves to another country is no longer anyone's IP for the old one.
+  const moved = p.country !== old.country ? [
+    env.DB.prepare('DELETE FROM saved_ips WHERE proxy_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM saved_ips WHERE country = ? AND user_id IN (SELECT id FROM users WHERE proxy_id = ?)').bind(p.country, id),
+  ] : [];
+
   await env.DB.batch([
+    ...moved,
     env.DB.prepare(
       `UPDATE proxies SET label = ?, protocol = ?, host = ?, port = ?, username = ?, password_enc = ?, country = ?,
          max_users = ?, expires_on = ?, is_backup = ?, enabled = ?, rev = rev + ?,
@@ -259,11 +281,13 @@ export async function moveEveryone(request, env, id) {
   const from = await find(env, 'proxies', id, 'IP');
   if (toId === id) throw new HttpError(400, 'Choose a different IP.');
   const to = await find(env, 'proxies', toId, 'IP');
+  if (to.country !== from.country) throw new HttpError(400, `Choose another IP in ${countryName(from.country)}.`);
   const moving = from.max_users - await seatsLeft(env, from);
   const free = await seatsLeft(env, to);
   if (moving > free) throw new HttpError(409, `${to.label} has room for ${free}, but ${moving} people need to move.`);
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET proxy_id = ? WHERE proxy_id = ?').bind(toId, id),
+    env.DB.prepare('UPDATE saved_ips SET proxy_id = ? WHERE proxy_id = ?').bind(toId, id),
     env.DB.prepare('UPDATE proxies SET is_backup = 0 WHERE id = ?').bind(toId),
     log(env, `Moved everyone (${moving}) from ${from.label} to ${to.label}`),
   ]);
@@ -272,11 +296,12 @@ export async function moveEveryone(request, env, id) {
 
 export async function deleteProxy(env, id) {
   const proxy = await find(env, 'proxies', id, 'IP');
-  if (await seatsLeft(env, proxy) < proxy.max_users) {
+  if (await env.DB.prepare('SELECT 1 FROM users WHERE proxy_id = ?').bind(id).first()) {
     throw new HttpError(409, 'People still use this IP. Move them to another IP first.');
   }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM proxies WHERE id = ?').bind(id),
+    env.DB.prepare('DELETE FROM saved_ips WHERE proxy_id = ?').bind(id), // they get another one when they come back
     log(env, `Deleted ${proxy.label}`),
   ]);
   return json({ ok: true });

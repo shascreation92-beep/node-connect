@@ -59,6 +59,11 @@ function toast(message) {
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const pending = () => data.devices.filter((d) => d.status === 'pending');
 const peopleOn = (proxy) => data.users.filter((u) => u.proxyId === proxy.id);
+// People who use another country now and come back to this IP. Their place is kept.
+const savedOn = (proxy) => data.saved.filter((s) => s.proxyId === proxy.id).length;
+const freeOn = (proxy) => Math.max(0, proxy.maxUsers - peopleOn(proxy).length - savedOn(proxy));
+const countriesInUse = () => [...new Set(data.proxies.map((p) => p.country))].sort();
+const countryOf = (code) => COUNTRIES[code] || code;
 const laptopsOf = (user) => data.devices.filter((d) => d.userId === user.id && d.status === 'approved');
 const isFresh = (device) => data.now - device.lastSeen < ONLINE_FOR;
 
@@ -142,12 +147,13 @@ function form({ title, intro, fields, submit, danger, left, save }) {
 const field = (label, control, { hint, wide } = {}) =>
   el('label', { className: wide ? 'wide' : '' }, label, control, hint && el('span', { className: 'hint' }, hint));
 
-function ipSelect(selected, { exclude, allowNone = true, allowBackup = false } = {}) {
-  const options = data.proxies.filter((p) => p.id !== exclude && (!p.isBackup || allowBackup)).map((p) => {
-    const free = p.maxUsers - peopleOn(p).length;
+function ipSelect(selected, { exclude, country, saved = [], allowNone = true, allowBackup = false } = {}) {
+  const many = countriesInUse().length > 1 && !country;
+  const options = data.proxies.filter((p) => p.id !== exclude && (!country || p.country === country) && (!p.isBackup || allowBackup)).map((p) => {
+    const free = freeOn(p) + (saved.includes(p.id) ? 1 : 0); // their own kept place
     const current = p.id === selected;
     const note = !p.enabled ? 'turned off' : p.health === 'down' ? 'not working' : p.isBackup ? `backup, ${free} free` : free > 0 ? `${free} free` : 'full';
-    return el('option', { value: p.id, selected: current, disabled: free < 1 && !current }, `${p.label} (${note})`);
+    return el('option', { value: p.id, selected: current, disabled: free < 1 && !current }, `${p.label} (${many ? `${countryOf(p.country)}, ` : ''}${note})`);
   });
   return el('select', { name: 'proxyId' }, allowNone && el('option', { value: '', selected: !selected }, 'No IP yet'), options);
 }
@@ -155,7 +161,7 @@ function ipSelect(selected, { exclude, allowNone = true, allowBackup = false } =
 function approveDialog(device) {
   const known = data.users.find((u) => u.email === device.email);
   const guess = known?.name || device.email.split('@')[0].split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
-  const best = known?.proxyId || data.proxies.find((p) => p.enabled && !p.isBackup && p.health !== 'down' && peopleOn(p).length < p.maxUsers)?.id || '';
+  const best = known?.proxyId || data.proxies.find((p) => p.enabled && !p.isBackup && p.health !== 'down' && freeOn(p) > 0)?.id || '';
   const send = (form, replace) => api('POST', `requests/${device.id}/approve`, { name: form.get('name'), proxyId: form.get('proxyId'), replace });
   form({
     title: `Approve ${device.email}`,
@@ -187,14 +193,20 @@ function rejectDialog(device) {
 
 function personDialog(user) {
   const laptops = laptopsOf(user);
+  const countries = countriesInUse();
+  const blocked = user.blockedCountries.split(',').filter(Boolean);
+  const saved = data.saved.filter((s) => s.userId === user.id).map((s) => s.proxyId);
+  const savedNames = data.proxies.filter((p) => saved.includes(p.id)).map((p) => p.label);
   form({
     title: user.name,
     intro: user.email,
     fields: [
       switchRow('enabled', user.enabled, 'Access'),
       field('Name', el('input', { name: 'name', value: user.name, required: true, maxLength: 80 })),
-      field('IP', ipSelect(user.proxyId)),
+      field(countries.length > 1 ? 'IP in use now' : 'IP', ipSelect(user.proxyId, { saved }), { hint: savedNames.length ? `Also keeps ${savedNames.join(', ')}` : '' }),
       field('Laptops allowed', el('input', { name: 'deviceLimit', type: 'number', min: 1, max: 10, value: user.deviceLimit, required: true })),
+      countries.length > 1 && el('div', { className: 'wide' }, el('b', {}, 'Countries they can choose'),
+        el('div', { className: 'row' }, countries.map((code) => el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'country', value: code, checked: !blocked.includes(code) }), countryOf(code))))),
       el('div', { className: 'wide' }, el('b', {}, 'Laptops'), laptops.length
         ? el('ul', { className: 'laptops' }, laptops.map((d) => el('li', {},
           el('span', {}, el('b', {}, d.name), el('span', { className: 'hint' }, `Seen ${ago(d.lastSeen)}${d.exitIp ? `, sites see ${d.exitIp}` : ''}${d.version ? `, version ${d.version}` : ''}`)),
@@ -206,6 +218,7 @@ function personDialog(user) {
     async save(values) {
       await api('PATCH', `users/${user.id}`, {
         name: values.get('name'), proxyId: values.get('proxyId'), deviceLimit: Number(values.get('deviceLimit')), enabled: values.has('enabled'),
+        ...(countries.length > 1 && { blockedCountries: countries.filter((code) => !values.getAll('country').includes(code)) }),
       });
       return 'Saved. Their app updates within a minute';
     },
@@ -245,15 +258,22 @@ const protocolSelect = (value) => el('select', { name: 'protocol' }, [['http', '
 const switchRow = (name, on, label, hint) => el('label', { className: 'wide switch-row' },
   el('span', {}, label, hint && el('span', { className: 'hint' }, hint)), el('input', { type: 'checkbox', role: 'switch', name, checked: Boolean(on) }));
 
+// The name follows the country until someone types their own.
+const IP_NAMES = { GB: 'London', US: 'USA' };
 function addDialog() {
+  const country = countrySelect('GB');
+  const name = el('input', { name: 'label', value: IP_NAMES.GB, required: true, maxLength: 34 });
+  let own = false;
+  name.addEventListener('input', () => { own = true; });
+  country.addEventListener('change', () => { if (!own) name.value = IP_NAMES[country.value] || countryOf(country.value); });
   form({
     title: 'Add IPs',
     intro: 'Paste what your seller sent you. Put each IP on its own line.',
     fields: [
       field('Proxy details', el('textarea', { name: 'lines', required: true, spellcheck: false, placeholder: '203.0.113.10:8080:username:password' }), { wide: true, hint: 'Format: host:port:username:password' }),
-      field('Name', el('input', { name: 'label', value: 'London', required: true, maxLength: 34 }), { hint: 'Numbered for you, like London 1' }),
+      field('Name', name, { hint: 'Numbered for you, like London 1' }),
       field('People per IP', el('input', { name: 'maxUsers', type: 'number', min: 1, max: 200, value: 5, required: true })),
-      field('Country', countrySelect('GB')),
+      field('Country', country, { hint: 'People can choose between your countries' }),
       field('Type', protocolSelect('http'), { hint: 'Your seller tells you which' }),
       field('Renewal date', el('input', { name: 'expiresOn', type: 'date' }), { wide: true, hint: 'Optional. You get a warning 5 days before' }),
       switchRow('isBackup', false, 'Keep as backup', 'Stays empty until another IP fails'),
@@ -280,7 +300,7 @@ function addDialog() {
 }
 
 function ipDialog(proxy) {
-  const people = peopleOn(proxy).length;
+  const people = peopleOn(proxy).length + savedOn(proxy);
   form({
     title: proxy.label,
     intro: `${plural(people, 'person uses', 'people use')} this IP.`,
@@ -315,11 +335,11 @@ const deleteIp = (proxy) => form({
 
 const moveDialog = (proxy) => form({
   title: `Move everyone off ${proxy.label}`,
-  intro: `${plural(peopleOn(proxy).length, 'person switches', 'people switch')} to the new IP within about a minute.`,
-  fields: [field('Move to', ipSelect('', { exclude: proxy.id, allowNone: false, allowBackup: true }), { wide: true })],
+  intro: `${plural(peopleOn(proxy).length + savedOn(proxy), 'person switches', 'people switch')} to the new IP within about a minute.`,
+  fields: [field('Move to', ipSelect('', { exclude: proxy.id, country: proxy.country, allowNone: false, allowBackup: true }), { wide: true })],
   submit: 'Move everyone',
   async save(values) {
-    if (!values.get('proxyId')) throw new Error('No other IP has free places. Add an IP first.');
+    if (!values.get('proxyId')) throw new Error(`No other IP in ${countryOf(proxy.country)} has free places. Add one first.`);
     const { moved } = await api('POST', `proxies/${proxy.id}/move`, { toId: values.get('proxyId') });
     return `Moved ${plural(moved, 'person', 'people')}`;
   },
@@ -361,7 +381,10 @@ function alarmBlock() {
     else if (hit.length) lines.push(`${proxy.label}: ${hit[0][1].toLowerCase()} (${plural(hit.length, 'person', 'people')})`);
   }
   const inUse = data.proxies.filter((p) => p.enabled && !p.isBackup);
-  if (inUse.length > 1 && !data.proxies.some((p) => p.isBackup && p.enabled && p.health !== 'down')) lines.push('No backup IP is ready. Add one, so people keep working if an IP fails');
+  for (const code of new Set(inUse.map((p) => p.country))) {
+    if (inUse.filter((p) => p.country === code).length < 2 || data.proxies.some((p) => p.country === code && p.isBackup && p.enabled && p.health !== 'down')) continue;
+    lines.push(`No backup IP is ready${countriesInUse().length > 1 ? ` for ${countryOf(code)}` : ''}. Add one, so people keep working if an IP fails`);
+  }
   const due = data.proxies.filter((p) => renewal(p)?.urgent).map((p) => p.label);
   if (due.length) lines.push(`Renew ${due.length > 3 ? plural(due.length, 'IP') : due.join(', ')} with your seller, then update the date here`);
   return lines.length ? el('div', { className: 'alarm', role: 'alert' }, lines.map((l) => el('p', {}, l))) : null;
@@ -414,8 +437,8 @@ function teamGroups() {
     const people = everyone.filter(matches);
     if (wanted && !people.length) return null;
     return group(proxy.label,
-      [proxy.host, healthOf(proxy), proxy.isBackup ? `Backup for ${proxy.maxUsers}` : `${everyone.length} of ${proxy.maxUsers} places`, renewal(proxy)?.text],
-      [everyone.length ? el('button', { className: 'link', 'aria-label': `Move everyone off ${proxy.label}`, onclick: () => moveDialog(proxy) }, 'Move all') : null,
+      [proxy.host, healthOf(proxy), proxy.isBackup ? `Backup for ${proxy.maxUsers}` : `${proxy.maxUsers - freeOn(proxy)} of ${proxy.maxUsers} places${countriesInUse().length > 1 ? `, ${countryOf(proxy.country)}` : ''}`, renewal(proxy)?.text],
+      [everyone.length + savedOn(proxy) ? el('button', { className: 'link', 'aria-label': `Move everyone off ${proxy.label}`, onclick: () => moveDialog(proxy) }, 'Move all') : null,
         el('button', { className: 'link', 'aria-label': `Edit ${proxy.label}`, onclick: () => ipDialog(proxy) }, 'Edit IP')], people);
   });
   if (homeless.length) groups.unshift(group('No IP yet', ['Edit a person to give them one'], [], homeless));
@@ -430,7 +453,7 @@ function teamPage() {
       el('button', { className: 'btn main', onclick: addDialog }, 'Add IPs'))];
   }
   const live = data.users.filter((u) => statusOf(u)[0] === 'live').length;
-  const free = data.proxies.filter((p) => p.enabled && !p.isBackup).reduce((n, p) => n + Math.max(0, p.maxUsers - peopleOn(p).length), 0);
+  const free = data.proxies.filter((p) => p.enabled && !p.isBackup).reduce((n, p) => n + freeOn(p), 0);
   const table = el('table', { className: 'team' });
   const heading = el('thead', {}, el('tr', {}, ['Person', 'Email', 'Now', 'Last seen', 'Data this month'].map((h, i) => el('th', { scope: 'col', className: i ? 'wide-only' : '' }, h)), el('th', { scope: 'col', className: 'ends' }, 'Access')));
   const fill = () => table.replaceChildren(heading, ...teamGroups());
@@ -497,7 +520,7 @@ function ipCard(proxy) {
     el('div', { className: 'ip-head' }, el('h2', {}, proxy.label), el('b', { className: kind }, health)),
     el('dl', { className: 'numbers' }, [
       ['Now', speedText(total(people, speedNow))], ['Today', size(total(people, (u) => usedBy(u).today))],
-      ['Last 7 days', size(total(people, (u) => usedBy(u).week))], ['People', proxy.isBackup ? 'Backup' : `${people.length} of ${proxy.maxUsers}`],
+      ['Last 7 days', size(total(people, (u) => usedBy(u).week))], ['People', proxy.isBackup ? 'Backup' : `${proxy.maxUsers - freeOn(proxy)} of ${proxy.maxUsers}`],
     ].map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
     people.length ? el('ul', { className: 'bars' }, people.map((u) => {
       const used = usedBy(u);

@@ -20,7 +20,7 @@ class Laptop extends EventEmitter {
   #retry = null;
   #proven = false;
 
-  // state: off, starting, on, retrying, failed. problem: missing, declined, start, check.
+  // state: off, starting, confirming, on, retrying, failed. problem: missing, declined, start, check.
   state = 'off';
   problem = '';
 
@@ -119,6 +119,7 @@ class Laptop extends EventEmitter {
     } else if (state === 'on') {
       // "On" is only shown after an ordinary program was seen with the work address.
       const plan = this.#plan;
+      if (!this.#proven) this.#set('confirming');
       const seen = await this.#look();
       if (turn !== this.#turn || plan !== this.#plan) return;
       if (seen && this.#check(seen)) {

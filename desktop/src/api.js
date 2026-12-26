@@ -84,6 +84,7 @@ function createApi(baseUrl, getGateway = () => null) {
     },
     register: (data) => post('/api/device/register', data),
     checkIn: (token, data) => post('/api/device/check-in', data, token),
+    country: (token, data) => post('/api/device/country', data, token),
     report: (token, data) => post('/api/device/report', data, token),
     forget: (token) => post('/api/device/forget', {}, token),
   };
